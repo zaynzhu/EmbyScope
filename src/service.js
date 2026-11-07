@@ -447,15 +447,16 @@ export class Service {
       resume: this.collect(rows, 'resume').sort((a, b) => (b.lastPlayed || '').localeCompare(a.lastPlayed || '')).slice(0, 24)
     }
   }
-  library(params) {
+  library(params, project = value => value) {
     const rows = this.selected(params.get('server'))
     const catalogs = new Map(rows.map(row => [row.id, this.store.cache(row.id, 'catalog')]))
     const reviewing = params.get('duplicates') === 'true'
     let items = reviewing ? this.comparisons(rows, catalogs).filter(group => matchesReview(group, params.get('review') || 'issues'))
       : groupWorks(this.collect(rows, 'catalog', catalogs).filter(item => ['Movie', 'Series'].includes(item.type)))
+    items = project(items)
     const query = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
     const type = params.get('type')
-    items = items.filter(item => (!type || item.type === type) && (!query || item.sources.some(source => source.title.toLocaleLowerCase().includes(query))))
+    items = items.filter(item => (!type || item.type === type) && (!query || item.sources.some(source => `${source.title} ${source.originalTitle || ''}`.toLocaleLowerCase().includes(query))))
     items.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))
     const pageSize = Math.min(60, Math.max(1, Number.parseInt(params.get('pageSize')) || 24))
     const knownServers = rows.filter(row => catalogs.get(row.id)?.data != null).length

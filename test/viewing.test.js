@@ -330,3 +330,52 @@ test('今日首页续播按作品保留并可离线读取，未连接 Trakt 时�
   assert.equal(fallback.resume[0].id, 'film')
   assert.equal(fallback.nextTotal, 0)
 })
+
+test('中文展示贯通片库搜索详情与片单，保留原名且不改源快照，缓存变化立即生效', async t => {
+  const { app, request } = await fixture(t)
+  app.service.offline = true
+  const film = media('a', 'film', 'Movie', { Tmdb: '11', Imdb: 'tt11' }, 'Original Film')
+  app.store.saveCache('a', 'catalog', [film, media('a', 'wrong-type', 'Series', { Tmdb: '11' }, 'Same ID Series')])
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/1', '中文电影', null, Date.now())
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'library', serverId: 'a', itemId: 'film' } })
+  for (const q of ['中文电影', 'Original Film']) {
+    const library = (await request(`/api/library?q=${encodeURIComponent(q)}`)).data
+    assert.equal(library.total, 1)
+    assert.equal(library.items[0].title, '中文电影')
+    assert.equal(library.items[0].originalTitle, 'Original Film')
+    const watchlist = (await request(`/api/viewing/watchlist?q=${encodeURIComponent(q)}`)).data
+    assert.equal(watchlist.total, 1)
+    assert.equal(watchlist.items[0].work.title, '中文电影')
+  }
+  const detail = (await request('/api/items/a/film')).data
+  assert.equal(detail.title, '中文电影')
+  assert.equal(detail.duplicateSources[0].originalTitle, 'Original Film')
+  assert.equal((await request('/api/viewing/library-item?serverId=a&itemId=film')).data.title, '中文电影')
+  const search = (await request('/api/viewing/search?q=Original')).data
+  assert.equal(search.library.items[0].title, '中文电影')
+  assert.equal(search.trakt.items.find(item => item.key === 'movies/1').title, '中文电影')
+  assert.equal((await request('/api/viewing/today')).data.watchlist[0].work.title, '中文电影')
+  assert.equal(app.store.cache('a', 'catalog').data[0].title, 'Original Film')
+  assert.equal(app.service.findItem('a', 'wrong-type').title, 'Same ID Series')
+  app.store.db.prepare('UPDATE trakt_metadata SET localizedTitle=?').run('更新后的中文名')
+  assert.equal((await request('/api/items/a/film')).data.title, '更新后的中文名')
+  app.trakt.posters.clear()
+  assert.equal((await request('/api/items/a/film')).data.title, 'Original Film')
+})
+
+test('名称传播检查全部服务器的传递冲突，不串电影与整剧或单集标题', async t => {
+  const { app, request } = await fixture(t)
+  app.service.offline = true
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/1', '中文电影', null, Date.now())
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('shows/2', '中文剧名', null, Date.now())
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11', Imdb: 'tt11' }, 'Original Film'), media('a', 'series', 'Series', { Tmdb: '22' }, 'Original Show'), media('a', 'same-number', 'Series', { Tmdb: '11' }, 'Another Show')])
+  app.store.saveCache('b', 'catalog', [media('b', 'conflict', 'Movie', { Tmdb: '999', Imdb: 'tt11' })])
+  const library = (await request('/api/library?server=a')).data
+  assert.equal(library.items.find(item => item.id === 'film').title, 'Original Film')
+  assert.equal(library.items.find(item => item.id === 'same-number').title, 'Another Show')
+  assert.equal(library.items.find(item => item.id === 'series').title, '中文剧名')
+  app.store.saveCache('a', 'resume', [normalizeItem({ Id: 'episode', Type: 'Episode', Name: 'Pilot', SeriesId: 'series', SeriesName: 'Original Show', ParentIndexNumber: 1, IndexNumber: 2 }, 'a')])
+  const home = (await request('/api/home?server=a')).data
+  assert.equal(home.resume[0].title, 'Pilot')
+  assert.equal(home.resume[0].seriesName, '中文剧名')
+})

@@ -56,10 +56,10 @@ export class WatchlistService {
     this.store.db.prepare('DELETE FROM viewing_watchlist WHERE id=?').run(id)
     return { ok: true }
   }
-  list(params, { all = false } = {}) {
+  list(params, { all = false, project = value => value } = {}) {
     const q = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
-    const rows = this.store.db.prepare('SELECT * FROM viewing_watchlist ORDER BY pinned DESC,createdAt DESC,id').all()
-      .map(row => ({ id: row.id, work: JSON.parse(row.data), note: row.note, pinned: !!row.pinned, createdAt: row.createdAt }))
+    const rows = project(this.store.db.prepare('SELECT * FROM viewing_watchlist ORDER BY pinned DESC,createdAt DESC,id').all()
+      .map(row => ({ id: row.id, work: JSON.parse(row.data), note: row.note, pinned: !!row.pinned, createdAt: row.createdAt })))
       .filter(item => !q || `${item.work.title} ${item.work.originalTitle} ${item.note}`.toLocaleLowerCase().includes(q))
     const pageSize = all ? Math.max(1, rows.length) : 12
     const pages = Math.max(1, Math.ceil(rows.length / pageSize))

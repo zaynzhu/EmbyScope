@@ -4,6 +4,7 @@ public struct Media: Codable, Identifiable, Hashable {
   public let id: String
   public let serverId: String
   public let title: String
+  public let originalTitle: String?
   public let type: String?
   public let serverName: String?
   public let overview: String?

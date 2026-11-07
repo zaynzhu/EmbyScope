@@ -19,6 +19,7 @@ struct DetailView: View {
           PosterView(item: item).frame(height: 180).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
           VStack(alignment: .leading, spacing: 9) {
             Text(item.title).font(.system(size: 25, weight: .bold))
+            if let original = item.originalTitle, original != item.title { Text(original).font(.caption).foregroundStyle(Theme.secondary).textSelection(.enabled) }
             Text(item.metadata).font(.caption).foregroundStyle(Theme.secondary)
             Text(item.genres?.joined(separator: " / ") ?? "类型未知").font(.caption).foregroundStyle(Theme.accent)
           }
@@ -77,7 +78,7 @@ struct DetailView: View {
         Spacer()
         if current { Text("当前条目").font(.system(size: 10)).foregroundStyle(Theme.accent) }
       }
-      Text(source.title).font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
+      Text(source.originalTitle ?? source.title).font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
       Text(source.metadata).font(.caption).foregroundStyle(Theme.secondary)
       if let scope = source.scope { Text(scope.label).font(.caption).foregroundStyle(Theme.accent) }
       if let overview = source.overview, !overview.isEmpty {
