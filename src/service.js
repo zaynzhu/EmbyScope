@@ -115,6 +115,7 @@ export class Service {
     }).finally(() => {
       this.jobs.delete(id)
       this.catalogProgress.delete(id)
+      this.onSnapshot?.()
     })
     this.jobs.set(id, job)
     return job
@@ -219,6 +220,7 @@ export class Service {
         run.state = partial || full && this.catalogWarning(this.store.cache(row.id, 'catalog')) ? 'partial' : 'completed'
         run.message = run.state === 'partial' ? '部分数据无权限、不可用或范围不完整' : null
         this.store.db.prepare('UPDATE servers SET status=?,error=? WHERE id=?').run(partial ? 'partial' : 'online', partial ? '部分接口无权限或不可用' : null, row.id)
+        if (full) this.onSnapshot?.({ serverId: row.id, kind: 'catalog' })
         this.startSeasonSync(row)
       }
     } catch (error) {
@@ -342,11 +344,15 @@ export class Service {
         const secret = this.store.decrypt(row.secret)
         if (!secret.token || !secret.userId) throw new RemoteError('登录失效，请刷新连接', 401)
         const items = await this.client.episodes({ ...row, canRequest: () => !this.stopping && !this.offline && this.current(row) }, secret, seriesId)
-        if (this.current(row) && !this.stopping && !this.offline) this.store.saveCache(serverId, kind, items.map(child => normalizeItem(child, serverId)))
+        if (this.current(row) && !this.stopping && !this.offline) {
+          this.store.saveCache(serverId, kind, items.map(child => normalizeItem(child, serverId)))
+          this.onSnapshot?.({ serverId, kind })
+        }
       } catch (error) {
         const safe = error instanceof RemoteError ? error : new RemoteError('单集接口响应不完整')
         if (safe.status === 401) this.invalidateAuth(row, safe)
         else this.failCache(row, kind, safe)
+        this.onSnapshot?.()
       } finally {
         if (this.current(row)) this.store.saveCache(serverId, `episodeAttempt:${seriesId}`, { at: Date.now() })
       }

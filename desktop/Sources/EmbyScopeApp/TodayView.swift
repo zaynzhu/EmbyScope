@@ -9,6 +9,7 @@ struct TodayView: View {
         SectionTitle(title: "今天看什么", subtitle: "继续上次的故事，或从已收录的关注作品中挑一部 · 全部服务器")
         Spacer()
         if app.today.loading { ProgressView().controlSize(.small) }
+        Button("入库提示 · \(app.arrivals.result?.unread ?? 0) 未读") { app.navigate(to: .arrivals) }
         Button("刷新推荐") { app.today.revision += 1 }
       }
       if let error = app.today.error { Text("读取失败，保留上次结果：\(error)").font(.caption).foregroundStyle(Theme.accent) }

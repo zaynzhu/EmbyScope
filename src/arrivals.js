@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto'
+import { librarySnapshot } from './viewing.js'
+import { episodeEvidence } from './episode-audit.js'
+import { RemoteError } from './emby.js'
+
+export class ArrivalService {
+  constructor(viewing, tracking, watchlist) {
+    this.viewing = viewing
+    this.tracking = tracking
+    this.watchlist = watchlist
+    this.store = viewing.store
+    this.error = null
+    this.store.db.exec(`CREATE TABLE IF NOT EXISTS viewing_arrival_baselines (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS viewing_arrivals (id TEXT PRIMARY KEY, scope TEXT NOT NULL, data TEXT NOT NULL, createdAt TEXT NOT NULL, readAt TEXT)`)
+  }
+  observations() {
+    const service = this.viewing.service
+    const snapshot = librarySnapshot(service)
+    const rows = this.store.servers()
+    const topology = rows.map(row => [row.id, row.revision]).sort((a, b) => a[0].localeCompare(b[0]))
+    const catalogEvidence = Object.fromEntries(rows.map(row => [`${row.id}:catalog`, this.store.cache(row.id, 'catalog')?.updatedAt || null]))
+    const validCatalog = serverId => {
+      const cache = snapshot.servers.find(server => server.id === serverId)?.datasets.catalog
+      return cache?.available && !cache.error && !cache.warning && !cache.stale
+    }
+    const catalogExpiry = serverId => {
+      const row = rows.find(row => row.id === serverId)
+      return Date.parse(catalogEvidence[`${serverId}:catalog`]) + (row?.fullHours || 24) * 3600000
+    }
+    const observation = (key, scope, work, state, sources, expiry, evidence, proof, destination) => ({
+      key, scope, work, state, sources, validUntil: expiry, evidence, proof, destination,
+      fingerprint: JSON.stringify([topology, work.type, Object.entries(work.providerIds || {}).sort()])
+    })
+    const entries = []
+    for (const entry of this.watchlist.list(new URLSearchParams(), { all: true }).items) {
+      if (entry.work.type !== 'Movie') continue
+      const sources = entry.library.sources.filter(source => validCatalog(source.item.serverId))
+      const state = sources.length ? 'available' : entry.library.state === 'notFound' ? 'missing' : 'unknown'
+      const proof = sources.map(source => `${source.item.serverId}:catalog`)
+      const expiry = Math.min(...(sources.length ? sources.map(source => source.item.serverId) : rows.map(row => row.id)).map(catalogExpiry))
+      entries.push(observation(`watchlist:${entry.id}`, '', entry.work, state, sources.map(source => source.item.serverName), expiry, catalogEvidence, proof, { kind: 'watchlist' }))
+    }
+    const account = this.tracking.account()
+    for (const entry of this.tracking.list(new URLSearchParams(), { all: true }).items) {
+      if (!account || entry.target?.mode !== 'next') continue
+      const evidence = { ...catalogEvidence }
+      const proof = []
+      const expiries = []
+      const sources = []
+      for (const source of entry.sources) {
+        const facts = episodeEvidence(service, source.item)
+        const key = `${source.item.serverId}:${facts.kind}`
+        evidence[key] = facts.updatedAt
+        expiries.push(facts.expiresAt, catalogExpiry(source.item.serverId))
+        if (source.state === 'available' && validCatalog(source.item.serverId)) {
+          sources.push(source.item.serverName)
+          proof.push(key, `${source.item.serverId}:catalog`)
+        }
+      }
+      const state = sources.length ? 'available' : entry.state === 'notFound' && snapshot.complete ? 'missing' : 'unknown'
+      const expiry = Math.min(Date.parse(entry.work.metadataAt) + 86400000, ...expiries, ...rows.map(row => catalogExpiry(row.id)))
+      const target = entry.target
+      entries.push(observation(`tracking:${account}:${entry.work.key}:${target.season}:${target.episode}`, account, entry.work, state, sources, expiry, evidence, proof,
+        { kind: 'tracking', key: entry.work.key, season: target.season, episode: target.episode }))
+    }
+    return entries
+  }
+  observe(change = null) {
+    // 页面的普通读取只建立基线；只有成功保存片库／单集快照的回调允许生成提示。
+    try {
+      const now = Date.now()
+      const observations = this.observations()
+      const active = new Set(observations.map(item => item.key))
+      const previous = new Map(this.store.db.prepare('SELECT key,data FROM viewing_arrival_baselines').all().map(row => [row.key, JSON.parse(row.data)]))
+      this.store.db.exec('BEGIN')
+      try {
+        for (const key of previous.keys()) if (!active.has(key)) this.store.db.prepare('DELETE FROM viewing_arrival_baselines WHERE key=?').run(key)
+        for (const item of observations) {
+          const before = previous.get(item.key)
+          const changedKey = change && `${change.serverId}:${change.kind}`
+          const changedProof = changedKey && item.proof.includes(changedKey) && Date.parse(item.evidence[changedKey]) > (Date.parse(before?.evidence?.[changedKey]) || 0)
+          if (before?.state === 'missing' && item.state === 'available' && before.fingerprint === item.fingerprint && before.validUntil > now && item.validUntil > now && changedProof) {
+            const data = { work: item.work, sources: item.sources, destination: item.destination }
+            this.store.db.prepare('INSERT INTO viewing_arrivals VALUES(?,?,?,?,NULL)').run(randomUUID(), item.scope, JSON.stringify(data), new Date(now).toISOString())
+          }
+          this.store.db.prepare('INSERT OR REPLACE INTO viewing_arrival_baselines VALUES(?,?)').run(item.key, JSON.stringify(item))
+        }
+        this.store.db.exec('COMMIT')
+      } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
+      this.error = null
+    } catch {
+      // 提示保存失败不回滚已成功读取的片库，不把内部异常或凭据回传给界面。
+      this.error = '入库提示未能更新，请刷新本地状态后重试。'
+    }
+  }
+  list(params) {
+    this.observe()
+    const account = this.tracking.account() || ''
+    const rows = this.store.db.prepare("SELECT * FROM viewing_arrivals WHERE scope='' OR scope=? ORDER BY createdAt DESC,id DESC").all(account)
+    const pages = Math.max(1, Math.ceil(rows.length / 24))
+    const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))
+    return { items: rows.slice((page - 1) * 24, page * 24).map(row => ({ id: row.id, ...JSON.parse(row.data), createdAt: row.createdAt, readAt: row.readAt })),
+      total: rows.length, unread: rows.filter(row => !row.readAt).length, page, pages, error: this.error }
+  }
+  markRead(id) {
+    if (!this.store.db.prepare("UPDATE viewing_arrivals SET readAt=COALESCE(readAt,?) WHERE id=? AND (scope='' OR scope=?)").run(new Date().toISOString(), id, this.tracking.account() || '').changes) throw new RemoteError('提示已不存在或属于其他账号', 404)
+    return { ok: true }
+  }
+}

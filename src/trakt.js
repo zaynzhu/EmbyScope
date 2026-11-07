@@ -134,6 +134,7 @@ export class TraktService {
       this.write('traktLastAttemptAt', null)
       this.store.db.exec('DELETE FROM trakt_cache; COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
+    this.onSnapshot?.()
     return this.status()
   }
   cancel() {
@@ -247,6 +248,7 @@ export class TraktService {
           this.write('traktCredentials', { clientId, ...tokens, account: settings.user.username, accountId: settings.user.ids.slug }, true)
           this.store.db.exec('DELETE FROM trakt_cache; COMMIT')
         } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
+        this.onSnapshot?.()
         this.device = null
         this.state = 'syncing'
         await this.sync(revision, signal)
@@ -364,6 +366,7 @@ export class TraktService {
         this.write('traktError', null)
         this.store.db.exec('COMMIT')
       } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
+      this.onSnapshot?.()
     } catch (error) {
       if (error.remoteStatus === 401 && revision === this.revision) {
         delete credentials.accessToken

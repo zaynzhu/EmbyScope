@@ -95,6 +95,7 @@ private struct RootView: View {
             case .tracking: TrackingView()
             case .watchlist: WatchlistView()
             case .search: SearchView()
+            case .arrivals: ArrivalView()
             case .settings: SettingsView()
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,7 +109,7 @@ private struct RootView: View {
     }.background(Theme.background).foregroundStyle(Theme.text)
       .sheet(item: Bindable(app.viewing).selection) { selection in TraktDetailView(selected: selection) }
       .sheet(item: Bindable(app).doubanSelection) { item in DoubanDetail(item: item) }
-      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear(); app.today.clear() }
+      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear(); app.today.clear(); app.arrivals.clear() }
       .onChange(of: systemReduceMotion, initial: true) { _, value in if value { app.reduceMotion = true } }
   }
   private var header: some View {
@@ -136,8 +137,8 @@ private struct RootView: View {
           }.buttonStyle(.plain)
         }
       }
-      Menu([Page.overview, .douban, .duplicates, .settings].contains(app.page) ? app.page.rawValue : "更多") {
-        ForEach([Page.overview, .douban, .duplicates, .settings], id: \.self) { page in
+      Menu([Page.arrivals, .overview, .douban, .duplicates, .settings].contains(app.page) ? app.page.rawValue : "更多") {
+        ForEach([Page.arrivals, .overview, .douban, .duplicates, .settings], id: \.self) { page in
           Button(page.rawValue, systemImage: page.symbol) { app.navigate(to: page) }
         }
       }.menuStyle(.borderlessButton).fixedSize()
@@ -155,7 +156,7 @@ private struct RootView: View {
         Text("全部服务器").tag("all")
         ForEach(app.servers) { server in Text(server.name).tag(server.id) }
       }.labelsHidden().frame(width: 166)
-        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search)
+        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search || app.page == .arrivals)
         .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
     }.padding(.horizontal, 26).frame(height: 65)
   }

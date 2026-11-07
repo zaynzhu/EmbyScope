@@ -17,6 +17,7 @@ import { TrackingService } from './tracking.js'
 import { WatchlistService } from './watchlist.js'
 import { todaySnapshot } from './today.js'
 import { titleProjection } from './display-titles.js'
+import { ArrivalService } from './arrivals.js'
 import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
@@ -56,6 +57,10 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   const viewing = new ViewingService(service, trakt)
   const tracking = new TrackingService(viewing)
   const watchlist = new WatchlistService(viewing)
+  const arrivals = new ArrivalService(viewing, tracking, watchlist)
+  service.onSnapshot = change => arrivals.observe(change)
+  trakt.onSnapshot = () => arrivals.observe()
+  arrivals.observe()
   const display = value => titleProjection(viewing)(value)
   const appSettings = () => ({ ...service.settings(), canExitOffline: service.offline && typeof onExitOffline === 'function' })
   const failures = new Map()
@@ -184,6 +189,9 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         }
         return send(response, 200, appSettings())
       }
+      if (path === '/api/viewing/arrivals' && method === 'GET') return send(response, 200, display(arrivals.list(url.searchParams)))
+      const arrivalItem = path.match(/^\/api\/viewing\/arrivals\/([a-f0-9-]{36})$/)
+      if (arrivalItem && method === 'PUT') return send(response, 200, arrivals.markRead(arrivalItem[1]))
       if (path === '/api/viewing/today' && method === 'GET') return send(response, 200, display(todaySnapshot(viewing, tracking, watchlist)))
       if (path === '/api/viewing/tracking' && method === 'GET') return send(response, 200, display(tracking.list(url.searchParams)))
       if (path === '/api/viewing/search' && method === 'GET') return send(response, 200, display(unifiedSearch(viewing, url.searchParams)))
@@ -198,12 +206,24 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         return send(response, 200, JSON.parse(row.data))
       }
       if (path === '/api/viewing/watchlist' && method === 'GET') return send(response, 200, display(watchlist.list(url.searchParams, { project: display })))
-      if (path === '/api/viewing/watchlist' && method === 'POST') return send(response, 200, watchlist.add(await readBody(request)))
+      if (path === '/api/viewing/watchlist' && method === 'POST') {
+        const result = watchlist.add(await readBody(request))
+        arrivals.observe()
+        return send(response, 200, result)
+      }
       const watchlistItem = path.match(/^\/api\/viewing\/watchlist\/([a-f0-9-]{36})$/)
       if (watchlistItem && method === 'PUT') return send(response, 200, watchlist.update(watchlistItem[1], await readBody(request)))
-      if (watchlistItem && method === 'DELETE') return send(response, 200, watchlist.remove(watchlistItem[1]))
+      if (watchlistItem && method === 'DELETE') {
+        const result = watchlist.remove(watchlistItem[1])
+        arrivals.observe()
+        return send(response, 200, result)
+      }
       // 追剧选择只写本机偏好，离线时也可编辑；仍经过上方认证和同源校验。
-      if (path === '/api/viewing/tracking' && method === 'PUT') return send(response, 200, tracking.configure(await readBody(request)))
+      if (path === '/api/viewing/tracking' && method === 'PUT') {
+        const result = tracking.configure(await readBody(request))
+        arrivals.observe()
+        return send(response, 200, result)
+      }
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
       if (path === '/api/trakt/poster-settings' && method === 'PUT') return send(response, 200, trakt.posters.configure(await readBody(request)))
       if (path === '/api/trakt/home' && method === 'GET') return send(response, 200, trakt.home())
@@ -216,6 +236,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
           try { await trakt.posters.metadata(traktDetail[1], traktDetail[2], true) }
           catch (error) { metadataError = error instanceof RemoteError ? error.message : '作品资料暂不可用，保留已有信息' }
         }
+        arrivals.observe()
         return send(response, 200, display({ ...viewing.detail(key, url.searchParams), tracking: tracking.state(key), metadataError }))
       }
       const traktTitle = path.match(/^\/api\/trakt\/titles\/(movies|shows)\/([1-9]\d{0,19})$/)

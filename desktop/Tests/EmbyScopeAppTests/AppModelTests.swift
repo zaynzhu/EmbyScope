@@ -77,6 +77,41 @@ struct AppModelTests {
     let page: [String: Any] = ["items": [], "total": count, "page": 1, "pages": 1]
     return ["query": query, "library": page, "trakt": page, "douban": page, "libraryComplete": true, "knownServers": 1, "totalServers": 1]
   }
+  private func arrivalResult(unread: Int, page: Int = 1) -> [String: Any] {
+    ["items": [], "total": 25, "unread": unread, "page": page, "pages": 2]
+  }
+  @Test func arrivalsReadMutationRejectsOldListsAndClearedSessionResponses() async {
+    let (app, requests) = fixture()
+    let old = Task { await app.arrivals.load(app.client!) }
+    let oldRequest = await requests.next()
+    let reading = Task { await app.arrivals.markRead(app.client!, id: "entry") }
+    let mutation = await requests.next()
+    #expect(mutation.request.httpMethod == "PUT")
+    oldRequest.respond(arrivalResult(unread: 25))
+    await old.value
+    #expect(app.arrivals.result == nil)
+    mutation.respond(["ok": true])
+    let reload = await requests.next()
+    reload.respond(arrivalResult(unread: 24))
+    await reading.value
+    #expect(app.arrivals.result?.unread == 24)
+    #expect(!app.arrivals.saving)
+    app.arrivals.page = 2
+    let pending = Task { await app.arrivals.load(app.client!) }
+    let pendingRequest = await requests.next()
+    app.arrivals.clear()
+    pendingRequest.respond(arrivalResult(unread: 24, page: 2))
+    await pending.value
+    #expect(app.arrivals.result == nil)
+    #expect(app.arrivals.page == 1)
+    let obsolete = Task { await app.arrivals.markRead(app.client!, id: "entry") }
+    let obsoleteRequest = await requests.next()
+    app.arrivals.clear()
+    obsoleteRequest.respond(["ok": true])
+    await obsolete.value
+    #expect(app.arrivals.result == nil)
+    #expect(!app.arrivals.saving)
+  }
   private func todayResult(_ count: Int) -> [String: Any] {
     ["playback": [], "resume": [], "next": [], "watchlist": [], "nextTotal": count, "watchlistTotal": 0, "trackedTotal": count, "savedTotal": 0]
   }

@@ -115,6 +115,7 @@ struct HomeView: View {
       .task(id: "\(visible)-\(app.today.revision)-\(app.trakt.home?.status.updatedAt ?? "")") {
         guard visible, let client = app.client else { return }
         await app.today.load(client)
+        await app.arrivals.load(client)
       }
       .task(id: visible) {
         guard visible else { return }

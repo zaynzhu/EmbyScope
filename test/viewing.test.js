@@ -379,3 +379,126 @@ test('名称传播检查全部服务器的传递冲突，不串电影与整剧�
   assert.equal(home.resume[0].title, 'Pilot')
   assert.equal(home.resume[0].seriesName, '中文剧名')
 })
+
+test('入库提示通过真实同步保存入口比较有效基线，首次读取不提示，已读持久化且不重复', async t => {
+  const { app, request } = await fixture(t)
+  app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  app.store.db.prepare('UPDATE servers SET secret=?').run(app.store.encrypt({ token: 'fixture-token', userId: 'fixture-user' }))
+  app.service.client = {
+    catalog: async () => ({ mode: 'full', items: [{ Id: 'film', Type: 'Movie', Name: 'Original Film', ProviderIds: { Tmdb: '11' } }] }),
+    request: async (_, path) => path.includes('/Latest') ? [] : { Items: [] }
+  }
+  await app.service.refresh('a', { full: true })
+  const result = (await request('/api/viewing/arrivals')).data
+  assert.equal(result.error, null)
+  assert.equal(result.total, 1)
+  assert.equal(result.unread, 1)
+  assert.equal(result.items[0].destination.kind, 'watchlist')
+  assert.deepEqual(result.items[0].sources, ['来源 a'])
+  await app.service.refresh('a', { full: true })
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+  assert.equal((await request(`/api/viewing/arrivals/${result.items[0].id}`, 'PUT', {})).status, 200)
+  assert.equal((await request('/api/viewing/arrivals')).data.unread, 0)
+  assert.ok(app.store.db.prepare('SELECT readAt FROM viewing_arrivals').get().readAt)
+  assert.equal((await request('/api/viewing/arrivals', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
+  assert.equal((await request(`/api/viewing/arrivals/${result.items[0].id}`, 'PUT', {}, { origin: 'https://other.invalid' })).status, 403)
+  const newItem = await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'library', serverId: 'a', itemId: 'film' } })
+  assert.equal(newItem.status, 200)
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+})
+
+test('入库提示拒绝过期基线、失败恢复、换连接与取消关注制造的新增', async t => {
+  const { app, request } = await fixture(t)
+  const film = media('a', 'film', 'Movie', { Tmdb: '11' })
+  const missing = () => {
+    app.store.saveCache('a', 'catalog', [])
+    app.store.saveCache('b', 'catalog', [])
+    app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())
+  }
+  const available = () => { app.store.saveCache('a', 'catalog', [film]); app.service.onSnapshot({ serverId: 'a', kind: 'catalog' }) }
+  missing()
+  const saved = (await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })).data
+  app.store.db.prepare("UPDATE viewing_arrival_baselines SET data=json_set(data,'$.validUntil',0)").run()
+  available()
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  missing()
+  await request('/api/viewing/arrivals')
+  app.service.failCache(app.store.server('a'), 'catalog', new Error('模拟失败'))
+  app.service.onSnapshot()
+  available()
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  missing()
+  await request('/api/viewing/arrivals')
+  app.store.db.prepare("UPDATE servers SET revision=revision+1 WHERE id='a'").run()
+  available()
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  missing()
+  await request('/api/viewing/arrivals')
+  await request(`/api/viewing/watchlist/${saved.id}`, 'DELETE')
+  available()
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+})
+
+test('追剧入库提示由按剧读取触发，账号与目标集隔离，读取失败不生成提示', async t => {
+  const { app, request } = await fixture(t)
+  app.store.saveCache('a', 'catalog', [media('a', 'show', 'Series', { Tmdb: '22' })])
+  app.store.saveCache('a', 'catalogInfo', { mode: 'seasons' })
+  const raw = number => ({ Id: `e${number}`, Type: 'Episode', SeriesId: 'show', Name: '单集', ParentIndexNumber: 1, IndexNumber: number })
+  app.store.saveCache('a', 'episodes:show', [normalizeItem(raw(2), 'a')])
+  app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='episodes:show'").run(new Date(Date.now() - 1000).toISOString())
+  app.store.db.prepare('INSERT INTO trakt_details VALUES(?,?)').run('shows/2', JSON.stringify({ seasons: [{ number: 1, episodes: 8 }], checkedAt: new Date().toISOString() }))
+  app.store.db.prepare('UPDATE servers SET secret=?').run(app.store.encrypt({ token: 'fixture', userId: 'fixture-user' }))
+  await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })
+  app.service.client = { episodes: async () => [raw(2), raw(3)] }
+  await app.service.readEpisodes('a', 'show', true)
+  const result = (await request('/api/viewing/arrivals')).data
+  assert.equal(result.total, 1)
+  assert.equal(result.items[0].destination.episode, 3)
+  const id = result.items[0].id
+  app.trakt.write('traktCredentials', { accountId: 'another-account' }, true)
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  assert.equal((await request(`/api/viewing/arrivals/${id}`, 'PUT', {})).status, 404)
+  app.trakt.write('traktCredentials', { accountId: 'fixture-user' }, true)
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind IN ('recent','watched')").run(JSON.stringify([{ ...episode, episode: 3 }]))
+  app.trakt.onSnapshot()
+  app.store.db.prepare("DELETE FROM cache WHERE kind='episodeAttempt:show'").run()
+  app.service.client.episodes = async () => { throw new Error('模拟读取失败') }
+  await app.service.readEpisodes('a', 'show', true)
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+  app.store.db.prepare("DELETE FROM cache WHERE kind='episodeAttempt:show'").run()
+  app.service.client.episodes = async () => [raw(2), raw(3), raw(4)]
+  await app.service.readEpisodes('a', 'show', true)
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+})
+
+test('入库提示和已读状态经完整备份恢复保留，重启不重放旧收录', async t => {
+  const { app, request } = await fixture(t)
+  const { copyDataDirectory } = await import('../desktop/backend/data-transfer.js')
+  const { ArrivalService } = await import('../src/arrivals.js')
+  const { TrackingService } = await import('../src/tracking.js')
+  const { WatchlistService } = await import('../src/watchlist.js')
+  app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11' })])
+  app.service.onSnapshot({ serverId: 'a', kind: 'catalog' })
+  const result = (await request('/api/viewing/arrivals')).data
+  assert.equal(result.total, 1)
+  await request(`/api/viewing/arrivals/${result.items[0].id}`, 'PUT', {})
+  const directory = mkdtempSync(join(tmpdir(), 'embyscope-arrival-backup-'))
+  const source = app.store.db.prepare('PRAGMA database_list').get().file
+  await copyDataDirectory(join(source, '..'), join(directory, 'copy'))
+  const copied = createApp({ dataDir: join(directory, 'copy'), scheduler: false, offline: true })
+  try {
+    const viewing = new ViewingService(copied.service, copied.trakt)
+    const arrivals = new ArrivalService(viewing, new TrackingService(viewing), new WatchlistService(viewing))
+    const restored = arrivals.list(new URLSearchParams())
+    assert.equal(restored.total, 1)
+    assert.equal(restored.unread, 0)
+    assert.equal(restored.items[0].id, result.items[0].id)
+    arrivals.observe({ serverId: 'a', kind: 'catalog' })
+    assert.equal(arrivals.list(new URLSearchParams()).total, 1)
+  } finally { await copied.close(); rmSync(directory, { recursive: true, force: true }) }
+})

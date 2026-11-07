@@ -99,12 +99,12 @@ export function episodeEvidence(service, item) {
   const cache = useDirect ? direct : service.seasonMode(row.id) ? null : catalog
   const episodes = useDirect ? direct.data || [] : (catalog?.data || []).filter(child => child.type === 'Episode' && child.seriesId === item.id)
   const age = (useDirect ? service.cacheMinutes / 60 : row.fullHours || 24) * 3600000
-  return auditSource(item, episodes, {
+  return { ...auditSource(item, episodes, {
     available: Array.isArray(cache?.data) && !(!useDirect && service.catalogWarning(catalog)),
     updatedAt: cache?.updatedAt || null, error: cache?.error || null,
     stale: !!cache?.updatedAt && (Date.now() - Date.parse(cache.updatedAt) > age || !useDirect && ['offline', 'denied', 'error'].includes(row.status)),
     running: service.detailJobs.has(`${row.id}:${row.revision}:${item.id}`)
-  })
+  }), kind: useDirect || service.seasonMode(row.id) ? `episodes:${item.id}` : 'catalog', expiresAt: Date.parse(cache?.updatedAt) + age }
 }
 
 export function episodeAudit(service, params) {
