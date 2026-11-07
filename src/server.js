@@ -12,6 +12,7 @@ import { episodeAudit } from './episode-audit.js'
 import { Service } from './service.js'
 import { EmbyClient, RemoteError } from './emby.js'
 import { homeSnapshot } from './home.js'
+import { ViewingService } from './viewing.js'
 
 const deriveKey = promisify(scrypt)
 const SESSION_AGE = 7 * 24 * 3600 * 1000
@@ -47,6 +48,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   }), { cacheMinutes: Math.max(5, cacheMinutes), offline })
   const douban = new DoubanService(store, { ...doubanOptions, offline: () => service.offline })
   const trakt = new TraktService(store, { ...traktOptions, offline: () => service.offline })
+  const viewing = new ViewingService(service, trakt)
   const appSettings = () => ({ ...service.settings(), canExitOffline: service.offline && typeof onExitOffline === 'function' })
   const failures = new Map()
   const cookie = (token, maxAge) => `embyscope=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureCookie ? '; Secure' : ''}`
@@ -177,6 +179,17 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
       if (path === '/api/trakt/poster-settings' && method === 'PUT') return send(response, 200, trakt.posters.configure(await readBody(request)))
       if (path === '/api/trakt/home' && method === 'GET') return send(response, 200, trakt.home())
+      const traktDetail = path.match(/^\/api\/trakt\/details\/(movies|shows)\/([1-9]\d{0,19})$/)
+      if (traktDetail && method === 'GET') {
+        let metadataError = null
+        const key = `${traktDetail[1]}/${traktDetail[2]}`
+        viewing.work(key)
+        if (url.searchParams.get('refresh') === 'true') {
+          try { await trakt.posters.metadata(traktDetail[1], traktDetail[2], true) }
+          catch (error) { metadataError = error instanceof RemoteError ? error.message : '作品资料暂不可用，保留已有信息' }
+        }
+        return send(response, 200, { ...viewing.detail(key, url.searchParams), metadataError })
+      }
       const traktTitle = path.match(/^\/api\/trakt\/titles\/(movies|shows)\/([1-9]\d{0,19})$/)
       if (traktTitle && method === 'GET') {
         const metadata = await trakt.posters.metadata(traktTitle[1], traktTitle[2])

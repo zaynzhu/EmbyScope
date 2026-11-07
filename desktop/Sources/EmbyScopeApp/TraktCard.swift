@@ -39,7 +39,10 @@ struct TraktCard: View {
         }.clipShape(RoundedRectangle(cornerRadius: 10))
       }.aspectRatio(2 / 3, contentMode: .fit)
         .accessibilityLabel("\(displayTitle)海报")
-      Text(displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(displayTitle)
+        .onTapGesture { if image != nil { openDetail() } }
+      Button(action: openDetail) {
+        Text(displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1).help("\(displayTitle) · 查看作品详情")
+      }.buttonStyle(.plain).disabled(item.workKey == nil)
       Text(item.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1).help(item.subtitle)
       Text("\(item.pausedAt == nil ? "已看" : "进度更新") · \(displayDate(item.pausedAt ?? item.watchedAt))")
         .font(.system(size: 10)).foregroundStyle(Theme.secondary).lineLimit(1)
@@ -62,6 +65,9 @@ struct TraktCard: View {
       guard !Task.isCancelled else { return }
       image = result; loading = false
     }
+  }
+  private func openDetail() {
+    if let key = item.workKey { app.viewing.select(key: key, title: displayTitle) }
   }
 }
 

@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createApp } from '../src/server.js'
+import { RateLimiter } from '../src/emby.js'
+import { normalizeItem } from '../src/identity.js'
+import { ViewingService } from '../src/viewing.js'
+
+const movie = { id: 'movie:1', type: 'movie', title: 'Original Film', traktId: '1', tmdbId: '11', imdbId: 'tt11', watchedAt: '2026-11-01T12:00:00Z' }
+const episode = { id: 'episode:3', type: 'episode', title: 'Pilot', showTitle: 'Original Show', showId: '2', showTmdbId: '22', tmdbId: '33', season: 1, episode: 2, watchedAt: '2026-11-01T12:00:00Z' }
+const media = (serverId, id, type, ids, title = '中文作品') => normalizeItem({ Id: id, Type: type, Name: title, ProviderIds: ids }, serverId)
+
+async function fixture(t, fetchImpl = async () => { throw new Error('不应访问远端') }) {
+  const directory = mkdtempSync(join(tmpdir(), 'embyscope-viewing-'))
+  const app = createApp({ dataDir: directory, scheduler: false, desktopKey: 'fixture', traktOptions: { fetchImpl, limiter: new RateLimiter(1) } })
+  for (const id of ['a', 'b']) {
+    app.store.db.prepare('INSERT INTO servers(id,name,url,secret,status) VALUES(?,?,?,?,?)').run(id, `来源 ${id}`, `http://${id}.invalid`, app.store.encrypt({}), 'online')
+    app.store.saveCache(id, 'catalog', [])
+  }
+  for (const kind of ['recent', 'watched', 'playback']) app.store.db.prepare('INSERT INTO trakt_cache VALUES(?,?,?)')
+    .run(kind, JSON.stringify(kind === 'playback' ? [] : [movie, episode]), new Date().toISOString())
+  const viewing = new ViewingService(app.service, app.trakt)
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${app.server.address().port}`
+  const headers = { 'x-embyscope-desktop': 'fixture', 'x-embyscope': '1', 'content-type': 'application/json' }
+  const request = async (path, method = 'GET', body, extra = {}) => {
+    const response = await fetch(origin + path, { method, headers: { ...headers, ...extra }, body: body === undefined ? undefined : JSON.stringify(body) })
+    return { status: response.status, data: await response.json() }
+  }
+  t.after(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }) })
+  return { app, viewing, request }
+}
+
+test('Trakt 作品详情按类型与整剧编号定位多服资源，记录集合独立且仅查缓存', async t => {
+  const { app, request } = await fixture(t)
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11', Imdb: 'tt11' }), media('a', 'show', 'Series', { Tmdb: '22' })])
+  app.store.saveCache('b', 'catalog', [media('b', 'show', 'Series', { Tmdb: '22' }), media('b', 'wrong', 'Series', { Tmdb: '33' }), media('b', 'sameTitle', 'Movie', { Tmdb: '99' }, 'Original Film')])
+  const film = await request('/api/trakt/details/movies/1')
+  assert.equal(film.status, 200)
+  assert.deepEqual(film.data.library.sources.map(source => source.item.id), ['film'])
+  assert.deepEqual(film.data.counts, { recent: 1, watched: 1, playback: 0 })
+  assert.equal(film.data.records.length, 1)
+  const show = await request('/api/trakt/details/shows/2?collection=watched')
+  assert.deepEqual(show.data.library.sources.map(source => source.item.key), ['a:show', 'b:show'])
+  assert.equal(show.data.records[0].episode, 2)
+  assert.equal(show.data.library.sources[0].cache.available, true)
+  assert.doesNotMatch(JSON.stringify(show.data), /secret|token|\.invalid/)
+})
+
+test('传递编号冲突、Trakt 自身冲突均拒绝关联；缺编号及过期片库不冒充未收录', async t => {
+  const { app, viewing } = await fixture(t)
+  app.store.saveCache('a', 'catalog', [media('a', 'x', 'Movie', { Tmdb: '11', Imdb: 'tt11' })])
+  app.store.saveCache('b', 'catalog', [media('b', 'y', 'Movie', { Tmdb: '12', Imdb: 'tt11' })])
+  assert.equal(viewing.detail('movies/1').library.state, 'conflict')
+  assert.deepEqual(viewing.detail('movies/1').library.sources, [])
+  app.store.saveCache('a', 'catalog', [])
+  app.store.saveCache('b', 'catalog', [])
+  assert.equal(viewing.detail('movies/1').library.state, 'notFound')
+  app.store.db.prepare("UPDATE cache SET updatedAt='2020-01-01T00:00:00Z' WHERE serverId='a' AND kind='catalog'").run()
+  assert.equal(viewing.detail('movies/1').library.state, 'unknown')
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind='watched'").run(JSON.stringify([{ ...movie, tmdbId: '999' }]))
+  assert.equal(viewing.detail('movies/1').library.state, 'conflict')
+  app.store.db.prepare('UPDATE trakt_cache SET data=?').run(JSON.stringify([{ ...movie, tmdbId: null, imdbId: null }]))
+  assert.equal(viewing.detail('movies/1').library.state, 'unknown')
+})
+
+test('旧中文名缓存可补中文简介与身份，远端失败保留旧详情，离线只读', async t => {
+  let count = 0
+  let fail = false
+  const { app, request } = await fixture(t, async url => {
+    count++
+    assert.equal(new URL(url).pathname, '/3/movie/11')
+    return fail ? new Response(null, { status: 503 }) : Response.json({ id: 11, title: '中文电影', overview: '这是中文简介', genres: [{ name: '剧情' }], release_date: '2000-01-01' })
+  })
+  app.trakt.posters.configure({ tmdbToken: 'fixture.private.token' })
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/1', '中文电影', null, Date.now())
+  const loaded = await request('/api/trakt/details/movies/1?refresh=true')
+  assert.equal(loaded.data.work.overview, '这是中文简介')
+  assert.deepEqual(loaded.data.work.genres, ['剧情'])
+  assert.equal(loaded.data.work.year, 2000)
+  assert.equal(count, 1)
+  fail = true
+  app.store.db.prepare('UPDATE trakt_metadata SET checkedAt=0').run()
+  const failed = await request('/api/trakt/details/movies/1?refresh=true')
+  assert.equal(failed.data.work.overview, '这是中文简介')
+  assert.ok(failed.data.metadataError)
+  app.service.offline = true
+  const offline = await request('/api/trakt/details/movies/1?refresh=true')
+  assert.equal(offline.data.work.overview, '这是中文简介')
+  assert.equal(count, 2)
+})
+
+test('详情记录分页、本机认证、未知作品与非法集合受保护', async t => {
+  const { app, request } = await fixture(t)
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind='watched'").run(JSON.stringify(Array.from({ length: 50 }, (_, index) => ({ ...episode, id: `episode:${index}`, episode: index + 1 }))))
+  const page = await request('/api/trakt/details/shows/2?collection=watched&page=3')
+  assert.equal(page.data.total, 50)
+  assert.equal(page.data.records.length, 2)
+  assert.equal(page.data.pages, 3)
+  assert.equal((await request('/api/trakt/details/shows/2', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
+  assert.equal((await request('/api/trakt/details/shows/999?refresh=true')).status, 404)
+  assert.equal((await request('/api/trakt/details/shows/2?collection=anything')).status, 400)
+})

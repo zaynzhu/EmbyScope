@@ -13,6 +13,7 @@ enum Page: String, CaseIterable {
 final class AppModel {
   let douban = DoubanModel()
   let trakt = TraktModel()
+  let viewing = ViewingModel()
   let inventory = InventoryModel()
   let backend = BackendProcess()
   let demo = CommandLine.arguments.contains("--demo")
@@ -105,6 +106,7 @@ final class AppModel {
   private func clearSession() {
     douban.clear()
     trakt.clear()
+    viewing.clear()
     inventory.clear()
     generation += 1
     serverStatusError = nil

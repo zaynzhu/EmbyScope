@@ -40,6 +40,7 @@ public struct TraktItem: Decodable, Identifiable {
   public let posterPath: String?
   public let localizedTitle: String?
   public var displayTitle: String { localizedTitle ?? showTitle ?? title }
+  public var workKey: String? { posterPath?.replacingOccurrences(of: "api/trakt/posters/", with: "") }
   public var subtitle: String {
     if type == "episode" {
       let number = "第 \(episode ?? 0) 集"

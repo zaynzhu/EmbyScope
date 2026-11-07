@@ -101,6 +101,8 @@ private struct RootView: View {
         .animation(app.animation, value: app.selected?.key)
       }
     }.background(Theme.background).foregroundStyle(Theme.text)
+      .sheet(item: Bindable(app.viewing).selection) { selection in TraktDetailView(selected: selection) }
+      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear() }
       .onChange(of: systemReduceMotion, initial: true) { _, value in if value { app.reduceMotion = true } }
   }
   private var header: some View {

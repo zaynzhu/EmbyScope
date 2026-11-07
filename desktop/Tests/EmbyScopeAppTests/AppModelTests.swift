@@ -68,6 +68,53 @@ struct AppModelTests {
     if let updatedAt { value["updatedAt"] = updatedAt }
     return value
   }
+  private func viewingDetail(_ key: String, title: String) -> [String: Any] {
+    ["work": ["key": key, "kind": "movies", "mediaId": "1", "type": "Movie", "title": title, "originalTitle": "Original", "providerIds": ["tmdb": "11"], "identityConflict": false, "genres": []],
+     "library": ["state": "unknown", "sources": [], "complete": false, "message": "缓存不足"],
+     "collection": "recent", "records": [], "total": 0, "page": 1, "pages": 1, "counts": ["recent": 0]]
+  }
+  @Test func viewingDetailRejectsOldSelectionAndClosedSheetResponses() async {
+    let (app, requests) = fixture()
+    app.viewing.select(key: "movies/1", title: "旧作品")
+    let old = Task { await app.viewing.load(app.client!) }
+    let oldRequest = await requests.next()
+    app.viewing.select(key: "movies/2", title: "新作品")
+    let next = Task { await app.viewing.load(app.client!) }
+    let nextRequest = await requests.next()
+    nextRequest.respond(viewingDetail("movies/2", title: "新详情"))
+    await next.value
+    oldRequest.respond(viewingDetail("movies/1", title: "旧详情"))
+    await old.value
+    #expect(app.viewing.detail?.work.title == "新详情")
+    let closing = Task { await app.viewing.load(app.client!, refresh: true) }
+    let pending = await requests.next()
+    app.viewing.clear()
+    pending.respond(viewingDetail("movies/2", title: "迟到的详情"))
+    await closing.value
+    #expect(app.viewing.detail == nil)
+    #expect(app.viewing.selection == nil)
+    #expect(!app.viewing.loading)
+  }
+  @Test func viewingDetailFailureKeepsCachedResultAndFiltersRejectOldPage() async {
+    let (app, requests) = fixture()
+    app.viewing.select(key: "movies/1", title: "作品")
+    let first = Task { await app.viewing.load(app.client!) }
+    let firstRequest = await requests.next()
+    firstRequest.respond(viewingDetail("movies/1", title: "已缓存详情"))
+    await first.value
+    let failed = Task { await app.viewing.load(app.client!, refresh: true) }
+    let failure = await requests.next()
+    failure.respond(["error": "资料不可用"], status: 503)
+    await failed.value
+    #expect(app.viewing.detail?.work.title == "已缓存详情")
+    #expect(app.viewing.error == "资料不可用")
+    let old = Task { await app.viewing.load(app.client!) }
+    let oldRequest = await requests.next()
+    app.viewing.collection = "watched"
+    oldRequest.respond(viewingDetail("movies/1", title: "旧范围"))
+    await old.value
+    #expect(app.viewing.detail?.work.title == "已缓存详情")
+  }
   private func traktList(_ title: String, page: Int = 1) -> [String: Any] {
     ["items": [["id": "movie:1", "title": title, "type": "movie"]], "page": page, "pages": 3, "total": 60, "available": true]
   }

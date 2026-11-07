@@ -25,6 +25,7 @@ export function traktItem(value, type) {
   return {
     id: `${type}:${mediaId}`, type, title, year: Number.isInteger(media.year) ? media.year : null,
     showTitle: show?.title ?? null, showId: id(show?.ids?.trakt), showTmdbId: id(show?.ids?.tmdb),
+    showImdbId: /^tt\d+$/.test(show?.ids?.imdb ?? '') ? show.ids.imdb : null, showTvdbId: id(show?.ids?.tvdb),
     season: type === 'episode' ? media.season : null, episode: type === 'episode' ? media.number : null,
     traktId: mediaId, tmdbId: id(media.ids.tmdb), imdbId: /^tt\d+$/.test(media.ids.imdb ?? '') ? media.ids.imdb : null,
     posterUrl: posterUrl((show ?? media).images?.poster?.[0]),
@@ -342,7 +343,7 @@ export class TraktService {
           for (const episode of season.episodes) {
             if (!Number.isInteger(episode.number) || episode.number < 0 || !Number.isInteger(episode.plays) || episode.plays < 1 || !date(episode.last_watched_at) || !text(value.show.title)) throw invalid()
             // 已看接口可能只有剧集编号和季集号，不能伪造单集 Trakt ID。
-            watched.push({ id: `show:${id(value.show.ids.trakt)}:${season.number}:${episode.number}`, type: 'episode', title: `第 ${episode.number} 集`, showTitle: value.show.title, showId: id(value.show.ids.trakt), showTmdbId: id(value.show.ids.tmdb), season: season.number, episode: episode.number, year: null, traktId: null, tmdbId: null, imdbId: null, watchedAt: episode.last_watched_at, pausedAt: null, progress: null, plays: episode.plays })
+            watched.push({ id: `show:${id(value.show.ids.trakt)}:${season.number}:${episode.number}`, type: 'episode', title: `第 ${episode.number} 集`, showTitle: value.show.title, showId: id(value.show.ids.trakt), showTmdbId: id(value.show.ids.tmdb), showImdbId: /^tt\d+$/.test(value.show.ids.imdb ?? '') ? value.show.ids.imdb : null, showTvdbId: id(value.show.ids.tvdb), season: season.number, episode: episode.number, year: null, traktId: null, tmdbId: null, imdbId: null, watchedAt: episode.last_watched_at, pausedAt: null, progress: null, plays: episode.plays })
             if (watched.length > MAX_ITEMS) throw invalid()
           }
         }

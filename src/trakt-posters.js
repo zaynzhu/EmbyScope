@@ -26,6 +26,7 @@ export class TraktPosters {
     this.controller = new AbortController()
     service.store.db.exec('CREATE TABLE IF NOT EXISTS trakt_posters (key TEXT PRIMARY KEY, mime TEXT, data BLOB, checkedAt INTEGER NOT NULL)')
     service.store.db.exec('CREATE TABLE IF NOT EXISTS trakt_metadata (key TEXT PRIMARY KEY, localizedTitle TEXT, posterUrl TEXT, checkedAt INTEGER NOT NULL)')
+    service.store.db.exec('CREATE TABLE IF NOT EXISTS trakt_details (key TEXT PRIMARY KEY, data TEXT NOT NULL)')
   }
   clear() {
     this.controller.abort()
@@ -36,6 +37,7 @@ export class TraktPosters {
     this.controller = new AbortController()
     this.service.store.db.exec('DELETE FROM trakt_posters')
     this.service.store.db.exec('DELETE FROM trakt_metadata')
+    this.service.store.db.exec('DELETE FROM trakt_details')
   }
   async close() {
     this.controller.abort()
@@ -62,12 +64,13 @@ export class TraktPosters {
       return { ...result, localizedTitle: titles.get(result.posterPath) ?? null }
     })
   }
-  async metadata(kind, mediaId) {
+  async metadata(kind, mediaId, includeDetails = false) {
     const service = this.service
     const matches = this.matches(kind, mediaId)
     const key = `${kind}/${mediaId}`
     const cached = service.store.db.prepare('SELECT localizedTitle, posterUrl, checkedAt FROM trakt_metadata WHERE key=?').get(key)
-    if (cached && (service.offline() || service.now() - cached.checkedAt < 86400000)) return cached
+    const hasDetails = !includeDetails || service.store.db.prepare('SELECT 1 FROM trakt_details WHERE key=?').get(key)
+    if (cached && (service.offline() || hasDetails && service.now() - cached.checkedAt < 86400000)) return cached
     const token = service.read('traktPosterCredentials', true)?.tmdbToken
     if (!token) return { localizedTitle: null, posterUrl: null }
     service.ensureOnline()
@@ -82,7 +85,9 @@ export class TraktPosters {
   }
   async downloadMetadata(kind, mediaId, matches, token, signal) {
     const service = this.service
-    let tmdbId = matches.map(item => kind === 'movies' ? item.tmdbId : item.showTmdbId).find(value => /^[1-9]\d{0,19}$/.test(value ?? ''))
+    const tmdbIds = new Set(matches.map(item => kind === 'movies' ? item.tmdbId : item.showTmdbId).filter(value => /^[1-9]\d{0,19}$/.test(value ?? '')))
+    if (tmdbIds.size > 1) throw new RemoteError('Trakt 作品编号存在冲突，请重新同步后核对', 409)
+    let tmdbId = [...tmdbIds][0]
     if (!tmdbId) {
       const { data } = await service.request(`/${kind}/${mediaId}?extended=full`, { clientId: service.credentials().clientId, signal })
       signal.throwIfAborted()
@@ -95,6 +100,8 @@ export class TraktPosters {
     service.ensureOnline()
     service.store.db.prepare('INSERT OR REPLACE INTO trakt_metadata VALUES(?,?,?,?)')
       .run(`${kind}/${mediaId}`, result.localizedTitle, result.posterUrl, service.now())
+    service.store.db.prepare('INSERT OR REPLACE INTO trakt_details VALUES(?,?)')
+      .run(`${kind}/${mediaId}`, JSON.stringify({ ...result, tmdbId: tmdbId || null, checkedAt: new Date(service.now()).toISOString() }))
     return result
   }
   async get(kind, mediaId) {
@@ -145,6 +152,11 @@ export class TraktPosters {
       const title = kind === 'movies' ? data.title : data.name
       return {
         localizedTitle: typeof title === 'string' && title.trim() && title.length <= 500 ? title.trim() : null,
+        overview: typeof data.overview === 'string' && data.overview.length <= 20000 ? data.overview.trim() : null,
+        genres: Array.isArray(data.genres) ? data.genres.filter(genre => typeof genre?.name === 'string' && genre.name.length <= 100).map(genre => genre.name).slice(0, 30) : [],
+        year: /^\d{4}-/.test(data.release_date || data.first_air_date || '') ? Number((data.release_date || data.first_air_date).slice(0, 4)) : null,
+        seasons: Array.isArray(data.seasons) ? data.seasons.filter(season => Number.isInteger(season?.season_number) && season.season_number > 0 && Number.isInteger(season.episode_count) && season.episode_count >= 0)
+          .map(season => ({ number: season.season_number, episodes: season.episode_count })).slice(0, 1000) : [],
         posterUrl: /^\/[A-Za-z0-9_-]+\.(jpg|png)$/.test(data.poster_path ?? '') ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : null
       }
     }, signal)
