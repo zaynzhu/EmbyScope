@@ -77,6 +77,34 @@ struct AppModelTests {
     let page: [String: Any] = ["items": [], "total": count, "page": 1, "pages": 1]
     return ["query": query, "library": page, "trakt": page, "douban": page, "libraryComplete": true, "knownServers": 1, "totalServers": 1]
   }
+  private func todayResult(_ count: Int) -> [String: Any] {
+    ["playback": [], "resume": [], "next": [], "watchlist": [], "nextTotal": count, "watchlistTotal": 0, "trackedTotal": count, "savedTotal": 0]
+  }
+  @Test func todayRejectsOldRefreshAndClearedAccountButKeepsSnapshotOnFailure() async {
+    let (app, requests) = fixture()
+    let old = Task { await app.today.load(app.client!) }
+    let oldRequest = await requests.next()
+    let latest = Task { await app.today.load(app.client!) }
+    let latestRequest = await requests.next()
+    latestRequest.respond(todayResult(2))
+    await latest.value
+    oldRequest.respond(todayResult(9))
+    await old.value
+    #expect(app.today.result?.nextTotal == 2)
+    let failed = Task { await app.today.load(app.client!) }
+    let failedRequest = await requests.next()
+    failedRequest.respond(["error": "暂不可用"], status: 503)
+    await failed.value
+    #expect(app.today.result?.nextTotal == 2)
+    #expect(app.today.error != nil)
+    let cleared = Task { await app.today.load(app.client!) }
+    let clearedRequest = await requests.next()
+    app.today.clear()
+    clearedRequest.respond(todayResult(5))
+    await cleared.value
+    #expect(app.today.result == nil)
+    #expect(!app.today.loading)
+  }
   @Test func unifiedSearchResetsAllPagesAndRejectsStaleQueriesAndClearedSession() async {
     let (app, requests) = fixture()
     app.search.query = "旧片名"

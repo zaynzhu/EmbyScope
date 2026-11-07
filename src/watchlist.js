@@ -56,16 +56,17 @@ export class WatchlistService {
     this.store.db.prepare('DELETE FROM viewing_watchlist WHERE id=?').run(id)
     return { ok: true }
   }
-  list(params) {
+  list(params, { all = false } = {}) {
     const q = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
     const rows = this.store.db.prepare('SELECT * FROM viewing_watchlist ORDER BY pinned DESC,createdAt DESC,id').all()
       .map(row => ({ id: row.id, work: JSON.parse(row.data), note: row.note, pinned: !!row.pinned, createdAt: row.createdAt }))
       .filter(item => !q || `${item.work.title} ${item.work.originalTitle} ${item.note}`.toLocaleLowerCase().includes(q))
-    const pages = Math.max(1, Math.ceil(rows.length / 12))
+    const pageSize = all ? Math.max(1, rows.length) : 12
+    const pages = Math.max(1, Math.ceil(rows.length / pageSize))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))
     const snapshot = librarySnapshot(this.viewing.service)
     const traktWorks = new Map(this.viewing.works().map(work => [work.key, work]))
-    const items = rows.slice((page - 1) * 12, page * 12).map(item => {
+    const items = rows.slice((page - 1) * pageSize, page * pageSize).map(item => {
       const origin = item.work.origin
       let available = false
       if (origin.kind === 'trakt') available = traktWorks.has(origin.key)

@@ -284,3 +284,49 @@ test('搜索分页按来源独立，冲突编号不传播别名，未同步不�
   assert.equal((await request('/api/viewing/search?q=冲突')).data.libraryComplete, false)
   assert.equal((await request('/api/viewing/search?q=搜索', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
 })
+
+test('今日首页先筛选可看作品再截取，不漏第二页追剧和片单，过期证据不推荐', async t => {
+  const { app, request } = await fixture(t)
+  const watched = Array.from({ length: 13 }, (_, index) => ({ ...episode, id: `episode:${100 + index}`, showId: String(100 + index), showTmdbId: String(1000 + index), watchedAt: `2026-11-${String(20 - index).padStart(2, '0')}T00:00:00Z` }))
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind='watched'").run(JSON.stringify(watched))
+  for (const item of watched) {
+    const key = `shows/${item.showId}`
+    app.store.db.prepare('INSERT INTO trakt_details VALUES(?,?)').run(key, JSON.stringify({ seasons: [{ number: 1, episodes: 8 }], checkedAt: new Date().toISOString() }))
+    assert.equal((await request('/api/viewing/tracking', 'PUT', { key, following: true })).status, 200)
+  }
+  app.store.saveCache('a', 'catalog', [media('a', 'show', 'Series', { Tmdb: '1012' }), media('a', 'film', 'Movie', { Tmdb: '11' })])
+  app.store.saveCache('a', 'catalogInfo', { mode: 'seasons' })
+  app.store.saveCache('a', 'episodes:show', [normalizeItem({ Id: 'e3', Type: 'Episode', SeriesId: 'show', ParentIndexNumber: 1, IndexNumber: 3 }, 'a')])
+  const saved = (await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })).data
+  for (let index = 0; index < 12; index++) await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'manual' }, title: `尚未关联 ${index}`, type: 'Movie' })
+  app.store.db.prepare("UPDATE viewing_watchlist SET createdAt='2020-01-01T00:00:00Z' WHERE id=?").run(saved.id)
+  const result = (await request('/api/viewing/today')).data
+  assert.equal(result.nextTotal, 1)
+  assert.equal(result.next[0].work.key, 'shows/112')
+  assert.equal(result.watchlistTotal, 1)
+  assert.equal(result.watchlist[0].id, saved.id)
+  assert.equal(result.trackedTotal, 13)
+  assert.equal(result.savedTotal, 13)
+  assert.equal(result.playback.length, 0)
+  app.store.db.prepare("UPDATE cache SET updatedAt='2020-01-01T00:00:00Z' WHERE kind IN ('catalog','episodes:show')").run()
+  const stale = (await request('/api/viewing/today')).data
+  assert.equal(stale.nextTotal, 0)
+  assert.equal(stale.watchlistTotal, 0)
+  assert.equal((await request('/api/viewing/today', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
+})
+
+test('今日首页续播按作品保留并可离线读取，未连接 Trakt 时展示服务器续播', async t => {
+  const { app, request } = await fixture(t)
+  app.service.offline = true
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind='playback'").run(JSON.stringify([{ ...episode, progress: 35, posterPath: 'api/trakt/posters/shows/2', pausedAt: '2026-11-02T00:00:00Z' }]))
+  const result = (await request('/api/viewing/today')).data
+  assert.equal(result.playback.length, 1)
+  assert.equal(result.playback[0].progress, 35)
+  assert.equal(result.resume.length, 0)
+  app.trakt.disconnect()
+  app.store.saveCache('a', 'resume', [{ ...media('a', 'film', 'Movie', { Tmdb: '11' }), lastPlayed: '2026-11-02T00:00:00Z' }])
+  const fallback = (await request('/api/viewing/today')).data
+  assert.equal(fallback.playback.length, 0)
+  assert.equal(fallback.resume[0].id, 'film')
+  assert.equal(fallback.nextTotal, 0)
+})

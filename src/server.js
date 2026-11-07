@@ -15,6 +15,7 @@ import { homeSnapshot } from './home.js'
 import { ViewingService } from './viewing.js'
 import { TrackingService } from './tracking.js'
 import { WatchlistService } from './watchlist.js'
+import { todaySnapshot } from './today.js'
 import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
@@ -181,6 +182,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         }
         return send(response, 200, appSettings())
       }
+      if (path === '/api/viewing/today' && method === 'GET') return send(response, 200, todaySnapshot(viewing, tracking, watchlist))
       if (path === '/api/viewing/tracking' && method === 'GET') return send(response, 200, tracking.list(url.searchParams))
       if (path === '/api/viewing/search' && method === 'GET') return send(response, 200, unifiedSearch(viewing, url.searchParams))
       if (path === '/api/viewing/library-item' && method === 'GET') {

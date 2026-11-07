@@ -108,7 +108,7 @@ private struct RootView: View {
     }.background(Theme.background).foregroundStyle(Theme.text)
       .sheet(item: Bindable(app.viewing).selection) { selection in TraktDetailView(selected: selection) }
       .sheet(item: Bindable(app).doubanSelection) { item in DoubanDetail(item: item) }
-      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear() }
+      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear(); app.today.clear() }
       .onChange(of: systemReduceMotion, initial: true) { _, value in if value { app.reduceMotion = true } }
   }
   private var header: some View {

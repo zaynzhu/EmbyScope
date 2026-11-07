@@ -22,6 +22,8 @@ struct HomeView: View {
             Text(Date.now.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
               .font(.system(size: 12)).foregroundStyle(Theme.secondary)
           }
+          TodayView()
+          Divider()
           if hasTrakt {
             Picker("观看记录来源", selection: $serverRecords) {
               Text("Trakt 观看").tag(false)
@@ -110,6 +112,10 @@ struct HomeView: View {
       }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in applicationActive = true }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in applicationActive = false }
+      .task(id: "\(visible)-\(app.today.revision)-\(app.trakt.home?.status.updatedAt ?? "")") {
+        guard visible, let client = app.client else { return }
+        await app.today.load(client)
+      }
       .task(id: visible) {
         guard visible else { return }
         await app.checkTraktAutomaticSync()

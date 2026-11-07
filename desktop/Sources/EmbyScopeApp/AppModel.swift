@@ -17,6 +17,7 @@ final class AppModel {
   let tracking = TrackingModel()
   let watchlist = WatchlistModel()
   let search = SearchModel()
+  let today = TodayModel()
   var doubanSelection: DoubanItem?
   private var sourceGeneration = 0
   let inventory = InventoryModel()
@@ -115,6 +116,7 @@ final class AppModel {
     tracking.clear()
     watchlist.clear()
     search.clear()
+    today.clear()
     sourceGeneration += 1; doubanSelection = nil
     inventory.clear()
     generation += 1
@@ -164,7 +166,7 @@ final class AppModel {
       offline = settings.offline == true
       canExitOffline = settings.canExitOffline == true
       home = snapshot; overview = stats; error = nil
-      if page == .home { trakt.retryStatus() }
+      if page == .home { trakt.retryStatus(); today.revision += 1 }
       loadedLibraryKey = nil
       if page == .library || page == .duplicates { await loadLibrary() }
     } catch { if current == generation { report(error) } }

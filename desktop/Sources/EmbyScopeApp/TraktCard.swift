@@ -89,14 +89,6 @@ struct TraktHomeSection: View {
         if home.recent.isEmpty {
           EmptyState(title: "暂无最近观看", message: "同步后会显示 Infuse 已上传到 Trakt 的已看记录。")
         } else { shelf(home.recent) }
-        HStack {
-          SectionTitle(title: "还没看完", subtitle: "Infuse 等播放器上传到 Trakt 的进度快照")
-          Spacer()
-          Button("全部续播", systemImage: "arrow.up.right") { showAll("playback") }
-        }
-        if home.playback.isEmpty {
-          EmptyState(title: "暂无续播进度", message: "这里展示已经上报的进度，不代表当前正在播放。")
-        } else { shelf(home.playback) }
         Text("海报由 TMDB / Trakt 提供；本应用未经 TMDB 认可或认证。")
           .font(.caption2).foregroundStyle(Theme.secondary)
         Text("最近同步 \(displayDate(home.status.updatedAt)) · 来源为 Trakt 账号，可能包含其他播放器的记录")

@@ -48,7 +48,7 @@ export class TrackingService {
     this.store.db.prepare('INSERT OR REPLACE INTO viewing_tracking VALUES(?,?,?,?)').run(account, key, Number(following), JSON.stringify(snapshot))
     return this.state(key, work)
   }
-  list(params) {
+  list(params, { all = false } = {}) {
     const works = this.viewing.works().filter(work => work.type === 'Series')
     const saved = new Map(this.rows().map(row => [row.key, row]))
     const selected = works.filter(work => saved.has(work.key) ? saved.get(work.key).following : work.records.some(item => item.collection === 'playback'))
@@ -57,10 +57,11 @@ export class TrackingService {
     const filtered = selected.filter(work => !q || `${work.title} ${work.originalTitle}`.toLocaleLowerCase().includes(q))
       .sort((a, b) => (b.records[0]?.pausedAt || b.records[0]?.watchedAt || '').localeCompare(a.records[0]?.pausedAt || a.records[0]?.watchedAt || '') || a.key.localeCompare(b.key))
     const total = filtered.length
-    const pages = Math.max(1, Math.ceil(total / 12))
+    const pageSize = all ? Math.max(1, total) : 12
+    const pages = Math.max(1, Math.ceil(total / pageSize))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))
     const snapshot = librarySnapshot(this.viewing.service)
-    const items = filtered.slice((page - 1) * 12, page * 12).map(({ records, ...work }) => {
+    const items = filtered.slice((page - 1) * pageSize, page * pageSize).map(({ records, ...work }) => {
       const watched = records.filter(item => item.collection !== 'playback').sort((a, b) => (b.watchedAt || '').localeCompare(a.watchedAt || ''))[0] || null
       const playback = records.filter(item => item.collection === 'playback').sort((a, b) => (b.pausedAt || '').localeCompare(a.pausedAt || ''))[0] || null
       const detail = this.store.db.prepare('SELECT data FROM trakt_details WHERE key=?').get(work.key)
