@@ -39,7 +39,9 @@ struct EmbyScopeApp: App {
         CommandGroup(replacing: .newItem) {}
         CommandMenu("导航") {
           ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, page in
-            Button(page.rawValue) { model.navigate(to: page) }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            if index < 9 {
+              Button(page.rawValue) { model.navigate(to: page) }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            } else { Button(page.rawValue) { model.navigate(to: page) } }
           }
           Divider()
           Button("刷新本地快照") { Task { await model.loadScope() } }
@@ -92,6 +94,7 @@ private struct RootView: View {
             case .trakt: TraktView()
             case .tracking: TrackingView()
             case .watchlist: WatchlistView()
+            case .search: SearchView()
             case .settings: SettingsView()
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -110,7 +113,7 @@ private struct RootView: View {
   }
   private var header: some View {
     @Bindable var app = app
-    return HStack(spacing: 24) {
+    return HStack(spacing: 16) {
       HStack(spacing: 9) {
         Image(systemName: "viewfinder").font(.system(size: 21, weight: .medium)).foregroundStyle(Theme.accent)
         VStack(alignment: .leading, spacing: 1) {
@@ -118,8 +121,8 @@ private struct RootView: View {
           Text("EmbyScope").font(.system(size: 9, weight: .medium)).tracking(1).foregroundStyle(Theme.secondary)
         }
       }.padding(.trailing, 8)
-      HStack(spacing: 22) {
-        ForEach([Page.home, .library, .trakt, .tracking, .watchlist], id: \.self) { page in
+      HStack(spacing: 18) {
+        ForEach([Page.home, .library, .trakt, .tracking, .watchlist, .search], id: \.self) { page in
           Button {
             withAnimation(app.animation) {
               app.navigate(to: page)
@@ -152,7 +155,7 @@ private struct RootView: View {
         Text("全部服务器").tag("all")
         ForEach(app.servers) { server in Text(server.name).tag(server.id) }
       }.labelsHidden().frame(width: 166)
-        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist)
+        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search)
         .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
     }.padding(.horizontal, 26).frame(height: 65)
   }

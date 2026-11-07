@@ -3,9 +3,9 @@ import Observation
 import EmbyScopeCore
 
 enum Page: String, CaseIterable {
-  case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", tracking = "追剧", watchlist = "待看片单", settings = "服务器设置"
+  case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", tracking = "追剧", watchlist = "待看片单", search = "搜索", settings = "服务器设置"
   var symbol: String {
-    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark" }
+    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark"; case .search: "magnifyingglass" }
   }
 }
 
@@ -16,6 +16,7 @@ final class AppModel {
   let viewing = ViewingModel()
   let tracking = TrackingModel()
   let watchlist = WatchlistModel()
+  let search = SearchModel()
   var doubanSelection: DoubanItem?
   private var sourceGeneration = 0
   let inventory = InventoryModel()
@@ -113,6 +114,7 @@ final class AppModel {
     viewing.clear()
     tracking.clear()
     watchlist.clear()
+    search.clear()
     sourceGeneration += 1; doubanSelection = nil
     inventory.clear()
     generation += 1
@@ -135,6 +137,7 @@ final class AppModel {
     guard let client else { return }
     if page == .tracking { await tracking.load(client); return }
     if page == .watchlist { await watchlist.load(client); return }
+    if page == .search { await search.load(client); return }
     if page == .trakt {
       await trakt.loadStatus(client)
       await trakt.refreshList(client)

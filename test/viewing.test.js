@@ -244,3 +244,43 @@ test('待看片单与追剧偏好经完整备份及重启仍保留', async t => 
     assert.equal(copied.store.db.prepare('SELECT following FROM viewing_tracking').get().following, 1)
   } finally { await copied.close(); rmSync(directory, { recursive: true, force: true }) }
 })
+
+test('统一搜索一次返回三来源与个人评分，可靠编号共享中文别名但不合并来源', async t => {
+  const { app, request } = await fixture(t)
+  app.service.offline = true
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11', Imdb: 'tt11' }, 'Original Film')])
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/1', '中文电影', null, Date.now())
+  app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('123', 'Movie', JSON.stringify({ id: '123', title: '中文电影', altTitle: 'Original Film', type: 'Movie', rating: 4, comment: '自己的短评' }))
+  for (const q of ['中文电影', 'Original Film']) {
+    const result = (await request(`/api/viewing/search?q=${encodeURIComponent(q)}`)).data
+    assert.equal(result.library.total, 1)
+    assert.equal(result.trakt.total, 1)
+    assert.equal(result.douban.total, 1)
+    assert.equal(result.douban.items[0].rating, 4)
+    assert.equal(result.douban.items[0].comment, '自己的短评')
+    assert.equal(result.library.items[0].serverId, 'a')
+    assert.equal(result.trakt.items[0].key, 'movies/1')
+    assert.doesNotMatch(JSON.stringify(result), /secret|token|\.invalid/)
+  }
+  const empty = (await request('/api/viewing/search?q=不存在')).data
+  assert.equal(empty.library.total + empty.trakt.total + empty.douban.total, 0)
+  assert.equal((await request('/api/viewing/search?q=')).data.library.total, 0)
+})
+
+test('搜索分页按来源独立，冲突编号不传播别名，未同步不冒充全部已搜索', async t => {
+  const { app, request } = await fixture(t)
+  app.store.saveCache('a', 'catalog', Array.from({ length: 14 }, (_, index) => media('a', `film${index}`, 'Movie', { Tmdb: String(index + 100) }, `搜索电影${index}`)))
+  app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('123', 'Movie', JSON.stringify({ id: '123', title: '搜索电影', type: 'Movie' }))
+  const result = (await request('/api/viewing/search?q=搜索&libraryPage=3&doubanPage=99')).data
+  assert.equal(result.library.total, 14)
+  assert.equal(result.library.items.length, 2)
+  assert.equal(result.library.page, 3)
+  assert.equal(result.douban.page, 1)
+  app.store.saveCache('a', 'catalog', [media('a', 'conflict', 'Movie', { Tmdb: '11', Imdb: 'tt99' }, '冲突别名')])
+  const conflict = (await request('/api/viewing/search?q=冲突别名')).data
+  assert.equal(conflict.library.total, 1)
+  assert.equal(conflict.trakt.total, 0)
+  app.store.db.prepare("DELETE FROM cache WHERE serverId='b' AND kind='catalog'").run()
+  assert.equal((await request('/api/viewing/search?q=冲突')).data.libraryComplete, false)
+  assert.equal((await request('/api/viewing/search?q=搜索', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
+})

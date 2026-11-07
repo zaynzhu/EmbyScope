@@ -73,6 +73,35 @@ struct AppModelTests {
      "library": ["state": "unknown", "sources": [], "complete": false, "message": "缓存不足"],
      "collection": "recent", "records": [], "total": 0, "page": 1, "pages": 1, "counts": ["recent": 0]]
   }
+  private func searchResult(_ query: String, count: Int = 0) -> [String: Any] {
+    let page: [String: Any] = ["items": [], "total": count, "page": 1, "pages": 1]
+    return ["query": query, "library": page, "trakt": page, "douban": page, "libraryComplete": true, "knownServers": 1, "totalServers": 1]
+  }
+  @Test func unifiedSearchResetsAllPagesAndRejectsStaleQueriesAndClearedSession() async {
+    let (app, requests) = fixture()
+    app.search.query = "旧片名"
+    let old = Task { await app.search.load(app.client!) }
+    let oldRequest = await requests.next()
+    app.search.libraryPage = 3; app.search.traktPage = 2; app.search.doubanPage = 4
+    app.search.query = "中文片名"
+    let next = Task { await app.search.load(app.client!) }
+    let nextRequest = await requests.next()
+    let params = URLComponents(url: nextRequest.request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(params.filter { $0.name.hasSuffix("Page") }.allSatisfy { $0.value == "1" })
+    nextRequest.respond(searchResult("中文片名", count: 1))
+    await next.value
+    oldRequest.respond(searchResult("旧片名", count: 50))
+    await old.value
+    #expect(app.search.result?.query == "中文片名")
+    #expect(app.search.result?.library.total == 1)
+    let late = Task { await app.search.load(app.client!) }
+    let lateRequest = await requests.next()
+    app.search.clear()
+    lateRequest.respond(searchResult("中文片名"))
+    await late.value
+    #expect(app.search.result == nil)
+    #expect(!app.search.loading)
+  }
   @Test func watchlistRejectsOldListsAfterMutationAndClearedSessionActions() async {
     let (app, requests) = fixture()
     let list = Task { await app.watchlist.load(app.client!) }

@@ -15,6 +15,7 @@ import { homeSnapshot } from './home.js'
 import { ViewingService } from './viewing.js'
 import { TrackingService } from './tracking.js'
 import { WatchlistService } from './watchlist.js'
+import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
 const SESSION_AGE = 7 * 24 * 3600 * 1000
@@ -181,6 +182,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         return send(response, 200, appSettings())
       }
       if (path === '/api/viewing/tracking' && method === 'GET') return send(response, 200, tracking.list(url.searchParams))
+      if (path === '/api/viewing/search' && method === 'GET') return send(response, 200, unifiedSearch(viewing, url.searchParams))
       if (path === '/api/viewing/library-item' && method === 'GET') {
         const item = service.findItem(url.searchParams.get('serverId'), url.searchParams.get('itemId'))
         const row = store.server(item.serverId)
