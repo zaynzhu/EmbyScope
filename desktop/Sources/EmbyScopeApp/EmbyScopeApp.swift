@@ -91,6 +91,7 @@ private struct RootView: View {
             case .douban: DoubanView()
             case .trakt: TraktView()
             case .tracking: TrackingView()
+            case .watchlist: WatchlistView()
             case .settings: SettingsView()
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,6 +104,7 @@ private struct RootView: View {
       }
     }.background(Theme.background).foregroundStyle(Theme.text)
       .sheet(item: Bindable(app.viewing).selection) { selection in TraktDetailView(selected: selection) }
+      .sheet(item: Bindable(app).doubanSelection) { item in DoubanDetail(item: item) }
       .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear() }
       .onChange(of: systemReduceMotion, initial: true) { _, value in if value { app.reduceMotion = true } }
   }
@@ -117,7 +119,7 @@ private struct RootView: View {
         }
       }.padding(.trailing, 8)
       HStack(spacing: 22) {
-        ForEach(Page.allCases, id: \.self) { page in
+        ForEach([Page.home, .library, .trakt, .tracking, .watchlist], id: \.self) { page in
           Button {
             withAnimation(app.animation) {
               app.navigate(to: page)
@@ -131,6 +133,11 @@ private struct RootView: View {
           }.buttonStyle(.plain)
         }
       }
+      Menu([Page.overview, .douban, .duplicates, .settings].contains(app.page) ? app.page.rawValue : "更多") {
+        ForEach([Page.overview, .douban, .duplicates, .settings], id: \.self) { page in
+          Button(page.rawValue, systemImage: page.symbol) { app.navigate(to: page) }
+        }
+      }.menuStyle(.borderlessButton).fixedSize()
       Spacer(minLength: 8)
       if app.loading { ProgressView().controlSize(.small) }
       Button { Task { await app.loadScope() } } label: { Image(systemName: "arrow.clockwise") }
@@ -145,7 +152,7 @@ private struct RootView: View {
         Text("全部服务器").tag("all")
         ForEach(app.servers) { server in Text(server.name).tag(server.id) }
       }.labelsHidden().frame(width: 166)
-        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking)
+        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist)
         .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
     }.padding(.horizontal, 26).frame(height: 65)
   }

@@ -24,6 +24,9 @@ struct DetailView: View {
           }
           if let overview = item.overview { Text(overview).font(.system(size: 13)).lineSpacing(5).foregroundStyle(Theme.secondary).textSelection(.enabled) }
           if app.detailLoading { ProgressView("读取详情…") }
+          if item.type == "Movie" || item.type == "Series" {
+            AddToWatchlistButton(origin: ["kind": "library", "serverId": item.serverId, "itemId": item.id]).id(item.key)
+          }
           if let error = app.detailError { Text(error).foregroundStyle(Theme.accent).font(.caption) }
           Divider().overlay(Theme.line)
           let sources = (item.duplicateSources ?? [item]).sorted { a, b in

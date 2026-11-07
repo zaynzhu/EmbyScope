@@ -124,7 +124,7 @@ private struct DoubanPoster: View {
   }
 }
 
-private struct DoubanDetail: View {
+struct DoubanDetail: View {
   @Environment(\.dismiss) private var dismiss
   let item: DoubanItem
   var body: some View {
@@ -140,6 +140,7 @@ private struct DoubanDetail: View {
             Text("我的豆瓣评分：\(item.ratingLabel)").foregroundStyle(Theme.accent)
             if let average = item.averageRating { Text("豆瓣均分：\(average, specifier: "%.1f")").font(.caption) }
             Link("在豆瓣查看条目 ↗", destination: item.link)
+            AddToWatchlistButton(origin: ["kind": "douban", "key": item.id]).id(item.id)
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         VStack(alignment: .leading, spacing: 12) {

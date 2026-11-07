@@ -176,3 +176,71 @@ test('追剧目标资料过期不猜下一集，记录被移除后保留主动�
   assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: false })).status, 200)
   assert.equal((await request('/api/viewing/tracking')).data.total, 0)
 })
+
+test('本地待看支持三来源与手动添加，重复添加不覆盖备注，置顶搜索移除可用', async t => {
+  const { app, request } = await fixture(t)
+  app.service.offline = true
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11' })])
+  app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('123', 'Movie', JSON.stringify({ id: '123', title: '豆瓣作品', type: 'Movie', rating: 4 }))
+  const origins = [{ kind: 'trakt', key: 'movies/1' }, { kind: 'library', serverId: 'a', itemId: 'film' }, { kind: 'douban', key: '123' }, { kind: 'manual' }]
+  const ids = []
+  for (const origin of origins) {
+    const result = await request('/api/viewing/watchlist', 'POST', { origin, title: '手动电影', type: 'Movie' })
+    assert.equal(result.status, 200)
+    ids.push(result.data.id)
+  }
+  assert.equal((await request(`/api/viewing/watchlist/${ids[0]}`, 'PUT', { note: '周末看', pinned: true })).status, 200)
+  const duplicate = await request('/api/viewing/watchlist', 'POST', { origin: origins[0] })
+  assert.equal(duplicate.data.created, false)
+  assert.equal(duplicate.data.id, ids[0])
+  const list = (await request('/api/viewing/watchlist')).data
+  assert.equal(list.total, 4)
+  assert.equal(list.items[0].id, ids[0])
+  assert.equal(list.items[0].note, '周末看')
+  assert.equal(list.items[0].library.state, 'matched')
+  assert.equal(list.items.find(item => item.id === ids[2]).library.state, 'unknown')
+  assert.equal(list.items.find(item => item.id === ids[3]).library.state, 'unknown')
+  assert.equal((await request('/api/viewing/watchlist?q=周末')).data.total, 1)
+  assert.equal((await request(`/api/viewing/watchlist/${ids[0]}`, 'DELETE', {})).status, 200)
+  assert.equal((await request('/api/viewing/watchlist')).data.total, 3)
+  assert.equal((await request('/api/viewing/library-item?serverId=a&itemId=film')).data.id, 'film')
+  assert.equal((await request('/api/viewing/douban-item?id=123')).data.rating, 4)
+})
+
+test('待看在断开来源后保留，连接更换不沿旧内部 ID 打开新资源，写入受保护', async t => {
+  const { app, request } = await fixture(t)
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11' })])
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'library', serverId: 'a', itemId: 'film' } })
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  app.trakt.disconnect()
+  app.store.db.prepare("UPDATE servers SET revision=revision+1 WHERE id='a'").run()
+  const list = (await request('/api/viewing/watchlist')).data
+  assert.equal(list.total, 2)
+  assert.ok(list.items.every(item => !item.sourceAvailable))
+  const id = list.items[0].id
+  assert.equal((await request(`/api/viewing/watchlist/${id}`, 'PUT', { note: 'x'.repeat(4001), pinned: false })).status, 400)
+  assert.equal((await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'manual' }, title: '', type: 'Movie' })).status, 400)
+  assert.equal((await request('/api/viewing/watchlist', 'POST', {}, { origin: 'https://foreign.invalid' })).status, 403)
+  assert.equal((await request(`/api/viewing/watchlist/${id}`, 'DELETE', {}, { 'x-embyscope-desktop': '' })).status, 403)
+})
+
+test('待看片单与追剧偏好经完整备份及重启仍保留', async t => {
+  const { app, request } = await fixture(t)
+  const { copyDataDirectory } = await import('../desktop/backend/data-transfer.js')
+  const { WatchlistService } = await import('../src/watchlist.js')
+  const directory = mkdtempSync(join(tmpdir(), 'embyscope-watchlist-backup-'))
+  const added = await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'manual' }, title: '持久保存', type: 'Movie' })
+  await request(`/api/viewing/watchlist/${added.data.id}`, 'PUT', { pinned: true, note: '备份里的备注' })
+  await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })
+  const source = app.store.db.prepare('PRAGMA database_list').get().file
+  await copyDataDirectory(join(source, '..'), join(directory, 'copy'))
+  const copied = createApp({ dataDir: join(directory, 'copy'), scheduler: false, offline: true })
+  try {
+    const watchlist = new WatchlistService(new ViewingService(copied.service, copied.trakt))
+    const result = watchlist.list(new URLSearchParams())
+    assert.equal(result.items[0].id, added.data.id)
+    assert.equal(result.items[0].note, '备份里的备注')
+    assert.equal(result.items[0].pinned, true)
+    assert.equal(copied.store.db.prepare('SELECT following FROM viewing_tracking').get().following, 1)
+  } finally { await copied.close(); rmSync(directory, { recursive: true, force: true }) }
+})

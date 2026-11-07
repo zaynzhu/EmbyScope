@@ -38,6 +38,7 @@ struct TraktDetailView: View {
               }.disabled(app.tracking.saving)
             }
             if let error = app.tracking.actionError { Text(error).font(.caption).foregroundStyle(Theme.accent) }
+            AddToWatchlistButton(origin: ["kind": "trakt", "key": selected.id]).id(selected.id)
             Divider()
             Text("片库中的资源").font(.headline)
             LibraryMatchesView(result: result.library) { item in

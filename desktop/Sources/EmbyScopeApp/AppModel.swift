@@ -3,9 +3,9 @@ import Observation
 import EmbyScopeCore
 
 enum Page: String, CaseIterable {
-  case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", tracking = "追剧", settings = "服务器设置"
+  case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", tracking = "追剧", watchlist = "待看片单", settings = "服务器设置"
   var symbol: String {
-    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle" }
+    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark" }
   }
 }
 
@@ -15,6 +15,9 @@ final class AppModel {
   let trakt = TraktModel()
   let viewing = ViewingModel()
   let tracking = TrackingModel()
+  let watchlist = WatchlistModel()
+  var doubanSelection: DoubanItem?
+  private var sourceGeneration = 0
   let inventory = InventoryModel()
   let backend = BackendProcess()
   let demo = CommandLine.arguments.contains("--demo")
@@ -109,6 +112,8 @@ final class AppModel {
     trakt.clear()
     viewing.clear()
     tracking.clear()
+    watchlist.clear()
+    sourceGeneration += 1; doubanSelection = nil
     inventory.clear()
     generation += 1
     serverStatusError = nil
@@ -129,6 +134,7 @@ final class AppModel {
   func loadScope() async {
     guard let client else { return }
     if page == .tracking { await tracking.load(client); return }
+    if page == .watchlist { await watchlist.load(client); return }
     if page == .trakt {
       await trakt.loadStatus(client)
       await trakt.refreshList(client)
@@ -206,6 +212,7 @@ final class AppModel {
     } catch { if current == generation, request == libraryGeneration { report(error) } }
   }
   func navigate(to destination: Page) {
+    sourceGeneration += 1
     if destination == .duplicates || page == .duplicates {
       libraryPage = 1; library = nil; loadedLibraryKey = nil
     }
@@ -223,6 +230,26 @@ final class AppModel {
     episodeGeneration += 1
     selected = nil; detail = nil; detailError = nil; detailLoading = false
     resources = [:]; resourceErrors = [:]; resourceLoading = []
+  }
+  func selectReference(serverId: String, itemId: String) async {
+    guard let client else { return }
+    sourceGeneration += 1
+    let request = sourceGeneration
+    do {
+      let item: Media = try await client.get("api/viewing/library-item", query: ["serverId": serverId, "itemId": itemId])
+      guard authenticated, request == sourceGeneration, !Task.isCancelled else { return }
+      await select(item)
+    } catch { if request == sourceGeneration { report(error) } }
+  }
+  func openDouban(id: String) async {
+    guard let client else { return }
+    sourceGeneration += 1
+    let request = sourceGeneration
+    do {
+      let item: DoubanItem = try await client.get("api/viewing/douban-item", query: ["id": id])
+      guard authenticated, request == sourceGeneration, !Task.isCancelled else { return }
+      doubanSelection = item
+    } catch { if request == sourceGeneration { report(error) } }
   }
   func select(_ item: Media) async {
     guard let client else { return }

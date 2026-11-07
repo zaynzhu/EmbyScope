@@ -73,6 +73,37 @@ struct AppModelTests {
      "library": ["state": "unknown", "sources": [], "complete": false, "message": "缓存不足"],
      "collection": "recent", "records": [], "total": 0, "page": 1, "pages": 1, "counts": ["recent": 0]]
   }
+  @Test func watchlistRejectsOldListsAfterMutationAndClearedSessionActions() async {
+    let (app, requests) = fixture()
+    let list = Task { await app.watchlist.load(app.client!) }
+    let pending = await requests.next()
+    let save = Task { await app.watchlist.save(app.client!, fields: ["origin": ["kind": "manual"], "title": "测试", "type": "Movie"]) }
+    let mutation = await requests.next()
+    mutation.respond(["id": "fixture", "created": true])
+    let success = await save.value
+    #expect(success)
+    pending.respond(["items": [], "total": 0, "page": 1, "pages": 1])
+    await list.value
+    #expect(app.watchlist.result == nil)
+    let late = Task { await app.watchlist.save(app.client!, id: "fixture", method: "DELETE", fields: [:]) }
+    let lateRequest = await requests.next()
+    app.watchlist.clear()
+    let revision = app.watchlist.revision
+    lateRequest.respond(["ok": true])
+    let returned = await late.value
+    #expect(!returned)
+    #expect(app.watchlist.revision == revision)
+    #expect(!app.watchlist.saving)
+  }
+  @Test func sourceDetailResponsesCannotOpenAfterNavigation() async {
+    let (app, requests) = fixture()
+    let loading = Task { await app.openDouban(id: "123") }
+    let pending = await requests.next()
+    app.navigate(to: .home)
+    pending.respond(["id": "123", "type": "Movie", "title": "迟到条目"])
+    await loading.value
+    #expect(app.doubanSelection == nil)
+  }
   @Test func trackingClearedAccountRejectsListAndMutationResponses() async {
     let (app, requests) = fixture()
     let list = Task { await app.tracking.load(app.client!) }

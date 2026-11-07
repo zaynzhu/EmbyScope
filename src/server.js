@@ -14,6 +14,7 @@ import { EmbyClient, RemoteError } from './emby.js'
 import { homeSnapshot } from './home.js'
 import { ViewingService } from './viewing.js'
 import { TrackingService } from './tracking.js'
+import { WatchlistService } from './watchlist.js'
 
 const deriveKey = promisify(scrypt)
 const SESSION_AGE = 7 * 24 * 3600 * 1000
@@ -51,6 +52,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   const trakt = new TraktService(store, { ...traktOptions, offline: () => service.offline })
   const viewing = new ViewingService(service, trakt)
   const tracking = new TrackingService(viewing)
+  const watchlist = new WatchlistService(viewing)
   const appSettings = () => ({ ...service.settings(), canExitOffline: service.offline && typeof onExitOffline === 'function' })
   const failures = new Map()
   const cookie = (token, maxAge) => `embyscope=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureCookie ? '; Secure' : ''}`
@@ -179,6 +181,21 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         return send(response, 200, appSettings())
       }
       if (path === '/api/viewing/tracking' && method === 'GET') return send(response, 200, tracking.list(url.searchParams))
+      if (path === '/api/viewing/library-item' && method === 'GET') {
+        const item = service.findItem(url.searchParams.get('serverId'), url.searchParams.get('itemId'))
+        const row = store.server(item.serverId)
+        return send(response, 200, { ...item, serverName: row.name, nsfw: !!row.nsfw })
+      }
+      if (path === '/api/viewing/douban-item' && method === 'GET') {
+        const row = store.db.prepare('SELECT data FROM douban_items WHERE id=?').get(url.searchParams.get('id') || '')
+        if (!row) throw new RemoteError('豆瓣记录已不存在', 404)
+        return send(response, 200, JSON.parse(row.data))
+      }
+      if (path === '/api/viewing/watchlist' && method === 'GET') return send(response, 200, watchlist.list(url.searchParams))
+      if (path === '/api/viewing/watchlist' && method === 'POST') return send(response, 200, watchlist.add(await readBody(request)))
+      const watchlistItem = path.match(/^\/api\/viewing\/watchlist\/([a-f0-9-]{36})$/)
+      if (watchlistItem && method === 'PUT') return send(response, 200, watchlist.update(watchlistItem[1], await readBody(request)))
+      if (watchlistItem && method === 'DELETE') return send(response, 200, watchlist.remove(watchlistItem[1]))
       // 追剧选择只写本机偏好，离线时也可编辑；仍经过上方认证和同源校验。
       if (path === '/api/viewing/tracking' && method === 'PUT') return send(response, 200, tracking.configure(await readBody(request)))
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
