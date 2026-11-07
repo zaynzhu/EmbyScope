@@ -502,3 +502,57 @@ test('入库提示和已读状态经完整备份恢复保留，重启不重放�
     assert.equal(arrivals.list(new URLSearchParams()).total, 1)
   } finally { await copied.close(); rmSync(directory, { recursive: true, force: true }) }
 })
+
+test('月度回顾按本地月界归类作品，两集合不重复计数，豆瓣评分独立保留', async t => {
+  const { app, viewing, request } = await fixture(t)
+  const { monthlyReview } = await import('../src/monthly.js')
+  const boundary = { ...movie, watchedAt: '2026-10-31T16:30:00Z' }
+  const show = { ...episode, watchedAt: '2026-11-01T02:00:00Z' }
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind IN ('recent','watched')").run(JSON.stringify([boundary, show, { ...show, id: 'episode:4', episode: 3 }]))
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind='playback'").run(JSON.stringify([{ ...movie, traktId: '99', pausedAt: '2026-11-01T01:00:00Z', watchedAt: null }]))
+  app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('123', 'Movie', JSON.stringify({ id: '123', title: '自己的电影', type: 'Movie', date: '2026-11-01', rating: 4, comment: '自己的短评' }))
+  app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('124', 'Series', JSON.stringify({ id: '124', title: '旧剧', type: 'Series', date: '2026-10-31', rating: 2 }))
+  const now = Date.parse('2026-11-10T00:00:00Z')
+  const shanghai = monthlyReview(viewing, new URLSearchParams({ month: '2026-11', timeZone: 'Asia/Shanghai' }), now)
+  assert.equal(shanghai.trakt.total, 2)
+  assert.equal(shanghai.trakt.movies, 1)
+  assert.equal(shanghai.trakt.series, 1)
+  assert.equal(shanghai.douban.total, 1)
+  assert.equal(shanghai.douban.items[0].rating, 4)
+  assert.equal(shanghai.douban.items[0].comment, '自己的短评')
+  assert.equal(shanghai.trakt.items.find(item => item.work.key === 'movies/1').date, '2026-11-01')
+  const utc = monthlyReview(viewing, new URLSearchParams({ month: '2026-11', timeZone: 'UTC' }), now)
+  assert.equal(utc.trakt.total, 1)
+  assert.equal(utc.douban.total, 1)
+  assert.ok(utc.months.includes('2026-10'))
+  assert.match(shanghai.note, /不代表完整观看次数或时长/)
+  assert.equal((await request('/api/viewing/monthly?month=2026-13')).status, 400)
+  assert.equal((await request('/api/viewing/monthly?timeZone=Invalid')).status, 400)
+  assert.equal((await request('/api/viewing/monthly', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
+})
+
+test('月度回顾独立分页、空态、无效和未来日期不计入，离线无远端请求', async t => {
+  const { app, viewing, request } = await fixture(t)
+  const { monthlyReview } = await import('../src/monthly.js')
+  app.service.offline = true
+  const records = Array.from({ length: 8 }, (_, index) => ({ ...movie, id: `movie:${index + 10}`, traktId: String(index + 10), watchedAt: '2026-11-01T00:00:00Z' }))
+  records.push({ ...movie, watchedAt: null }, { ...movie, traktId: '90', watchedAt: '2099-01-01T00:00:00Z' }, { ...movie, traktId: '91', watchedAt: '0001-01-01T00:00:00Z' }, { ...movie, traktId: '92', watchedAt: '2026-02-30T00:00:00Z' })
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind IN ('recent','watched')").run(JSON.stringify(records))
+  for (let index = 0; index < 8; index++) app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run(String(100 + index), 'Movie', JSON.stringify({ id: String(100 + index), title: '电影', type: 'Movie', date: '2026-11-01' }))
+  for (const [id, date] of [['199', '2026-02-30'], ['198', '2099-01-01'], ['197', null]]) app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run(id, 'Movie', JSON.stringify({ id, title: '日期不明', type: 'Movie', date }))
+  const result = monthlyReview(viewing, new URLSearchParams({ month: '2026-11', traktPage: '2' }), Date.parse('2026-11-10T00:00:00Z'))
+  assert.equal(result.trakt.total, 8)
+  assert.equal(result.trakt.items.length, 2)
+  assert.equal(result.trakt.page, 2)
+  assert.equal(result.douban.page, 1)
+  assert.equal(result.douban.items.length, 6)
+  assert.equal(result.ignoredTraktDates, 8)
+  assert.equal(result.ignoredDoubanDates, 3)
+  const empty = (await request('/api/viewing/monthly?month=2025-01')).data
+  assert.equal(empty.trakt.total, 0)
+  assert.equal(empty.douban.total, 0)
+  assert.equal(empty.trakt.pages, 1)
+  const page = (await request('/api/viewing/monthly?month=2026-11&doubanPage=2')).data
+  assert.equal(page.trakt.page, 1)
+  assert.equal(page.douban.page, 2)
+})

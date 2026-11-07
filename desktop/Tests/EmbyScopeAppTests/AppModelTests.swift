@@ -77,6 +77,35 @@ struct AppModelTests {
     let page: [String: Any] = ["items": [], "total": count, "page": 1, "pages": 1]
     return ["query": query, "library": page, "trakt": page, "douban": page, "libraryComplete": true, "knownServers": 1, "totalServers": 1]
   }
+  private func monthlyResult(_ month: String) -> [String: Any] {
+    let page: [String: Any] = ["items": [], "total": 0, "movies": 0, "series": 0, "page": 1, "pages": 1]
+    return ["month": month, "timeZone": "Asia/Shanghai", "months": ["2026-11", "2026-10"], "trakt": page, "douban": page, "snapshots": [], "ignoredTraktDates": 0, "ignoredDoubanDates": 0, "note": "来源独立"]
+  }
+  @Test func monthlyChangesResetPagesAndIgnorePreviousMonthAndClearedSession() async {
+    let (app, requests) = fixture()
+    app.monthly.month = "2026-10"
+    let old = Task { await app.monthly.load(app.client!) }
+    let oldRequest = await requests.next()
+    app.monthly.traktPage = 2; app.monthly.doubanPage = 3
+    app.monthly.month = "2026-11"
+    let current = Task { await app.monthly.load(app.client!) }
+    let currentRequest = await requests.next()
+    let params = URLComponents(url: currentRequest.request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(params.filter { $0.name.hasSuffix("Page") }.allSatisfy { $0.value == "1" })
+    #expect(params.contains { $0.name == "timeZone" && $0.value == TimeZone.current.identifier })
+    currentRequest.respond(monthlyResult("2026-11"))
+    await current.value
+    oldRequest.respond(monthlyResult("2026-10"))
+    await old.value
+    #expect(app.monthly.result?.month == "2026-11")
+    let pending = Task { await app.monthly.load(app.client!) }
+    let pendingRequest = await requests.next()
+    app.monthly.clear()
+    pendingRequest.respond(monthlyResult("2026-11"))
+    await pending.value
+    #expect(app.monthly.result == nil)
+    #expect(!app.monthly.loading)
+  }
   private func arrivalResult(unread: Int, page: Int = 1) -> [String: Any] {
     ["items": [], "total": 25, "unread": unread, "page": page, "pages": 2]
   }

@@ -18,6 +18,7 @@ import { WatchlistService } from './watchlist.js'
 import { todaySnapshot } from './today.js'
 import { titleProjection } from './display-titles.js'
 import { ArrivalService } from './arrivals.js'
+import { monthlyReview } from './monthly.js'
 import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
@@ -189,6 +190,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         }
         return send(response, 200, appSettings())
       }
+      if (path === '/api/viewing/monthly' && method === 'GET') return send(response, 200, display(monthlyReview(viewing, url.searchParams)))
       if (path === '/api/viewing/arrivals' && method === 'GET') return send(response, 200, display(arrivals.list(url.searchParams)))
       const arrivalItem = path.match(/^\/api\/viewing\/arrivals\/([a-f0-9-]{36})$/)
       if (arrivalItem && method === 'PUT') return send(response, 200, arrivals.markRead(arrivalItem[1]))
