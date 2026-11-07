@@ -73,6 +73,39 @@ struct AppModelTests {
      "library": ["state": "unknown", "sources": [], "complete": false, "message": "缓存不足"],
      "collection": "recent", "records": [], "total": 0, "page": 1, "pages": 1, "counts": ["recent": 0]]
   }
+  @Test func trackingClearedAccountRejectsListAndMutationResponses() async {
+    let (app, requests) = fixture()
+    let list = Task { await app.tracking.load(app.client!) }
+    let listRequest = await requests.next()
+    let action = Task { await app.tracking.follow(app.client!, key: "shows/2", enabled: true) }
+    let actionRequest = await requests.next()
+    app.tracking.clear()
+    let revision = app.tracking.revision
+    listRequest.respond(["items": [], "total": 1, "page": 1, "pages": 1, "connected": true, "running": false])
+    actionRequest.respond(["following": true, "automatic": false, "supported": true])
+    await list.value
+    let returned = await action.value
+    #expect(returned == nil)
+    #expect(app.tracking.result == nil)
+    #expect(app.tracking.revision == revision)
+    #expect(!app.tracking.saving)
+  }
+  @Test func trackingQueryChangesResetPageAndRejectOldResults() async {
+    let (app, requests) = fixture()
+    app.tracking.page = 3
+    let old = Task { await app.tracking.load(app.client!) }
+    let oldRequest = await requests.next()
+    app.tracking.query = "新剧"
+    let next = Task { await app.tracking.load(app.client!) }
+    let nextRequest = await requests.next()
+    #expect(URLComponents(url: nextRequest.request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "page" })?.value == "1")
+    nextRequest.respond(["items": [], "total": 0, "page": 1, "pages": 1, "connected": true, "running": false])
+    await next.value
+    oldRequest.respond(["items": [], "total": 90, "page": 3, "pages": 8, "connected": true, "running": false])
+    await old.value
+    #expect(app.tracking.result?.total == 0)
+    #expect(app.tracking.page == 1)
+  }
   @Test func viewingDetailRejectsOldSelectionAndClosedSheetResponses() async {
     let (app, requests) = fixture()
     app.viewing.select(key: "movies/1", title: "旧作品")

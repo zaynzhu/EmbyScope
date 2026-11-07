@@ -28,6 +28,16 @@ struct TraktDetailView: View {
                 .disabled(model.loading || app.offline)
             }
             if let error = result.metadataError { Text(error).font(.caption).foregroundStyle(Theme.accent) }
+            if let tracking = result.tracking, tracking.supported {
+              Button(tracking.following ? "停止追踪这部剧" : "加入追剧") {
+                Task {
+                  guard let client = app.client else { return }
+                  let value = await app.tracking.follow(client, key: selected.id, enabled: !tracking.following)
+                  if model.selection?.id == selected.id, let value { model.detail?.tracking = value }
+                }
+              }.disabled(app.tracking.saving)
+            }
+            if let error = app.tracking.actionError { Text(error).font(.caption).foregroundStyle(Theme.accent) }
             Divider()
             Text("片库中的资源").font(.headline)
             LibraryMatchesView(result: result.library) { item in

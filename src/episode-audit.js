@@ -90,6 +90,23 @@ export function compareEpisodeSources(sources) {
   return sources
 }
 
+// 追剧与缺集页使用同一证据门槛，不能把旧编号格式或失败快照当作准确收录。
+export function episodeEvidence(service, item) {
+  const row = service.store.server(item.serverId)
+  const catalog = service.store.cache(row.id, 'catalog')
+  const direct = service.store.cache(row.id, `episodes:${item.id}`)
+  const useDirect = direct && (direct.error || service.seasonMode(row.id) || !catalog?.data || direct.updatedAt >= catalog.updatedAt)
+  const cache = useDirect ? direct : service.seasonMode(row.id) ? null : catalog
+  const episodes = useDirect ? direct.data || [] : (catalog?.data || []).filter(child => child.type === 'Episode' && child.seriesId === item.id)
+  const age = (useDirect ? service.cacheMinutes / 60 : row.fullHours || 24) * 3600000
+  return auditSource(item, episodes, {
+    available: Array.isArray(cache?.data) && !(!useDirect && service.catalogWarning(catalog)),
+    updatedAt: cache?.updatedAt || null, error: cache?.error || null,
+    stale: !!cache?.updatedAt && (Date.now() - Date.parse(cache.updatedAt) > age || !useDirect && ['offline', 'denied', 'error'].includes(row.status)),
+    running: service.detailJobs.has(`${row.id}:${row.revision}:${item.id}`)
+  })
+}
+
 export function episodeAudit(service, params) {
   const rows = service.selected(params.get('server'))
   const catalogs = new Map(rows.map(row => [row.id, service.store.cache(row.id, 'catalog')]))

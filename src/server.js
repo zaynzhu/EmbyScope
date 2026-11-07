@@ -13,6 +13,7 @@ import { Service } from './service.js'
 import { EmbyClient, RemoteError } from './emby.js'
 import { homeSnapshot } from './home.js'
 import { ViewingService } from './viewing.js'
+import { TrackingService } from './tracking.js'
 
 const deriveKey = promisify(scrypt)
 const SESSION_AGE = 7 * 24 * 3600 * 1000
@@ -49,6 +50,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   const douban = new DoubanService(store, { ...doubanOptions, offline: () => service.offline })
   const trakt = new TraktService(store, { ...traktOptions, offline: () => service.offline })
   const viewing = new ViewingService(service, trakt)
+  const tracking = new TrackingService(viewing)
   const appSettings = () => ({ ...service.settings(), canExitOffline: service.offline && typeof onExitOffline === 'function' })
   const failures = new Map()
   const cookie = (token, maxAge) => `embyscope=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureCookie ? '; Secure' : ''}`
@@ -176,6 +178,9 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         }
         return send(response, 200, appSettings())
       }
+      if (path === '/api/viewing/tracking' && method === 'GET') return send(response, 200, tracking.list(url.searchParams))
+      // 追剧选择只写本机偏好，离线时也可编辑；仍经过上方认证和同源校验。
+      if (path === '/api/viewing/tracking' && method === 'PUT') return send(response, 200, tracking.configure(await readBody(request)))
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
       if (path === '/api/trakt/poster-settings' && method === 'PUT') return send(response, 200, trakt.posters.configure(await readBody(request)))
       if (path === '/api/trakt/home' && method === 'GET') return send(response, 200, trakt.home())
@@ -188,7 +193,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
           try { await trakt.posters.metadata(traktDetail[1], traktDetail[2], true) }
           catch (error) { metadataError = error instanceof RemoteError ? error.message : '作品资料暂不可用，保留已有信息' }
         }
-        return send(response, 200, { ...viewing.detail(key, url.searchParams), metadataError })
+        return send(response, 200, { ...viewing.detail(key, url.searchParams), tracking: tracking.state(key), metadataError })
       }
       const traktTitle = path.match(/^\/api\/trakt\/titles\/(movies|shows)\/([1-9]\d{0,19})$/)
       if (traktTitle && method === 'GET') {

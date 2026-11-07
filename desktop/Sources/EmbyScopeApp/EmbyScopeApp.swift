@@ -90,6 +90,7 @@ private struct RootView: View {
             case .library, .duplicates: LibraryView()
             case .douban: DoubanView()
             case .trakt: TraktView()
+            case .tracking: TrackingView()
             case .settings: SettingsView()
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,7 +103,7 @@ private struct RootView: View {
       }
     }.background(Theme.background).foregroundStyle(Theme.text)
       .sheet(item: Bindable(app.viewing).selection) { selection in TraktDetailView(selected: selection) }
-      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear() }
+      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear() }
       .onChange(of: systemReduceMotion, initial: true) { _, value in if value { app.reduceMotion = true } }
   }
   private var header: some View {
@@ -144,7 +145,7 @@ private struct RootView: View {
         Text("全部服务器").tag("all")
         ForEach(app.servers) { server in Text(server.name).tag(server.id) }
       }.labelsHidden().frame(width: 166)
-        .disabled(app.page == .douban || app.page == .trakt)
+        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking)
         .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
     }.padding(.horizontal, 26).frame(height: 65)
   }

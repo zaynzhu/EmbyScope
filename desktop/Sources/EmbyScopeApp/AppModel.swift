@@ -3,9 +3,9 @@ import Observation
 import EmbyScopeCore
 
 enum Page: String, CaseIterable {
-  case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", settings = "服务器设置"
+  case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", tracking = "追剧", settings = "服务器设置"
   var symbol: String {
-    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath" }
+    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle" }
   }
 }
 
@@ -14,6 +14,7 @@ final class AppModel {
   let douban = DoubanModel()
   let trakt = TraktModel()
   let viewing = ViewingModel()
+  let tracking = TrackingModel()
   let inventory = InventoryModel()
   let backend = BackendProcess()
   let demo = CommandLine.arguments.contains("--demo")
@@ -107,6 +108,7 @@ final class AppModel {
     douban.clear()
     trakt.clear()
     viewing.clear()
+    tracking.clear()
     inventory.clear()
     generation += 1
     serverStatusError = nil
@@ -126,6 +128,7 @@ final class AppModel {
   }
   func loadScope() async {
     guard let client else { return }
+    if page == .tracking { await tracking.load(client); return }
     if page == .trakt {
       await trakt.loadStatus(client)
       await trakt.refreshList(client)

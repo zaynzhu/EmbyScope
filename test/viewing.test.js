@@ -7,6 +7,7 @@ import { createApp } from '../src/server.js'
 import { RateLimiter } from '../src/emby.js'
 import { normalizeItem } from '../src/identity.js'
 import { ViewingService } from '../src/viewing.js'
+import { nextEpisode } from '../src/tracking.js'
 
 const movie = { id: 'movie:1', type: 'movie', title: 'Original Film', traktId: '1', tmdbId: '11', imdbId: 'tt11', watchedAt: '2026-11-01T12:00:00Z' }
 const episode = { id: 'episode:3', type: 'episode', title: 'Pilot', showTitle: 'Original Show', showId: '2', showTmdbId: '22', tmdbId: '33', season: 1, episode: 2, watchedAt: '2026-11-01T12:00:00Z' }
@@ -15,6 +16,7 @@ const media = (serverId, id, type, ids, title = '中文作品') => normalizeItem
 async function fixture(t, fetchImpl = async () => { throw new Error('不应访问远端') }) {
   const directory = mkdtempSync(join(tmpdir(), 'embyscope-viewing-'))
   const app = createApp({ dataDir: directory, scheduler: false, desktopKey: 'fixture', traktOptions: { fetchImpl, limiter: new RateLimiter(1) } })
+  app.trakt.write('traktCredentials', { accountId: 'fixture-user', account: 'fixture-user' }, true)
   for (const id of ['a', 'b']) {
     app.store.db.prepare('INSERT INTO servers(id,name,url,secret,status) VALUES(?,?,?,?,?)').run(id, `来源 ${id}`, `http://${id}.invalid`, app.store.encrypt({}), 'online')
     app.store.saveCache(id, 'catalog', [])
@@ -102,4 +104,75 @@ test('详情记录分页、本机认证、未知作品与非法集合受保护',
   assert.equal((await request('/api/trakt/details/shows/2', 'GET', undefined, { 'x-embyscope-desktop': '' })).status, 403)
   assert.equal((await request('/api/trakt/details/shows/999?refresh=true')).status, 404)
   assert.equal((await request('/api/trakt/details/shows/2?collection=anything')).status, 400)
+})
+
+test('追剧下一集按最近实际记录与季集证据判断，重看不跳过当前进度，季末不猜完结', () => {
+  const seasons = [{ number: 1, episodes: 8 }, { number: 2, episodes: 10 }]
+  const watched = { ...episode, episode: 8 }
+  assert.deepEqual(nextEpisode(watched, null, seasons), { season: 2, episode: 1, mode: 'next' })
+  assert.deepEqual(nextEpisode(watched, { ...episode, episode: 2, pausedAt: '2026-11-02T00:00:00Z' }, seasons), { season: 1, episode: 2, mode: 'resume' })
+  assert.deepEqual(nextEpisode(watched, { ...episode, episode: 2, pausedAt: '2026-10-30T00:00:00Z' }, seasons), { season: 2, episode: 1, mode: 'next' })
+  assert.equal(nextEpisode(watched, null, []), null)
+  assert.equal(nextEpisode({ ...watched, season: 2, episode: 10 }, null, seasons), null)
+  assert.equal(nextEpisode({ ...watched, season: 0 }, null, seasons), null)
+})
+
+test('追剧支持自动续播、主动加入、停止追踪及账号隔离，操作仅写本机', async t => {
+  const { app, request } = await fixture(t)
+  assert.equal((await request('/api/viewing/tracking')).data.total, 0)
+  app.service.offline = true
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })).status, 200)
+  assert.equal((await request('/api/viewing/tracking')).data.total, 1)
+  assert.equal((await request('/api/trakt/details/shows/2')).data.tracking.following, true)
+  app.store.db.prepare("UPDATE trakt_cache SET data=? WHERE kind='playback'").run(JSON.stringify([{ ...episode, progress: 20, pausedAt: '2026-11-03T00:00:00Z' }]))
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: false })).status, 200)
+  assert.equal((await request('/api/viewing/tracking')).data.total, 0)
+  app.trakt.write('traktCredentials', { accountId: 'other-user' }, true)
+  assert.equal((await request('/api/viewing/tracking')).data.total, 1)
+  assert.equal((await request('/api/trakt/details/shows/2')).data.tracking.automatic, true)
+  app.trakt.write('traktCredentials', { accountId: 'fixture-user' }, true)
+  assert.equal((await request('/api/viewing/tracking')).data.total, 0)
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'movies/1', following: true })).status, 400)
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: 'yes' })).status, 400)
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true }, { origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true }, { 'x-embyscope-desktop': '' })).status, 403)
+})
+
+test('追剧只根据有效单集快照判定收录，支持合并集，错误和旧格式保持待确认', async t => {
+  const { app, request } = await fixture(t)
+  app.store.saveCache('a', 'catalog', [media('a', 'show', 'Series', { Tmdb: '22' })])
+  app.store.saveCache('a', 'catalogInfo', { mode: 'seasons' })
+  app.store.db.prepare('INSERT INTO trakt_details VALUES(?,?)').run('shows/2', JSON.stringify({ seasons: [{ number: 1, episodes: 8 }], checkedAt: new Date().toISOString() }))
+  await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })
+  const initial = (await request('/api/viewing/tracking')).data.items[0]
+  assert.deepEqual(initial.target, { season: 1, episode: 3, mode: 'next' })
+  assert.equal(initial.state, 'unknown')
+  const combined = normalizeItem({ Id: 'e23', Name: '合并集', Type: 'Episode', SeriesId: 'show', ParentIndexNumber: 1, IndexNumber: 2, IndexNumberEnd: 3 }, 'a')
+  app.store.saveCache('a', 'episodes:show', [combined])
+  assert.equal((await request('/api/viewing/tracking')).data.items[0].state, 'available')
+  app.store.db.prepare("UPDATE cache SET error='读取失败' WHERE kind='episodes:show'").run()
+  assert.equal((await request('/api/viewing/tracking')).data.items[0].state, 'unknown')
+  app.store.saveCache('a', 'episodes:show', [{ ...combined, episodeEnd: null }])
+  assert.equal((await request('/api/viewing/tracking')).data.items[0].state, 'notFound')
+  const legacy = { ...combined }; delete legacy.episodeNumberingVersion
+  app.store.saveCache('a', 'episodes:show', [legacy])
+  assert.equal((await request('/api/viewing/tracking')).data.items[0].state, 'unknown')
+  app.store.saveCache('a', 'episodes:show', [combined])
+  app.store.db.prepare("UPDATE cache SET updatedAt='2020-01-01T00:00:00Z' WHERE kind='episodes:show'").run()
+  assert.equal((await request('/api/viewing/tracking')).data.items[0].state, 'unknown')
+  // 已看第 2 集只保留这一条事实，不补造第 1 集已看。
+  assert.equal((await request('/api/trakt/details/shows/2?collection=watched')).data.total, 1)
+})
+
+test('追剧目标资料过期不猜下一集，记录被移除后保留主动追踪并可停止', async t => {
+  const { app, request } = await fixture(t)
+  await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })
+  app.store.db.prepare('INSERT INTO trakt_details VALUES(?,?)').run('shows/2', JSON.stringify({ seasons: [{ number: 1, episodes: 8 }], checkedAt: '2020-01-01T00:00:00Z' }))
+  assert.equal((await request('/api/viewing/tracking')).data.items[0].target, null)
+  app.store.db.exec('DELETE FROM trakt_cache')
+  const result = (await request('/api/viewing/tracking')).data
+  assert.equal(result.total, 1)
+  assert.equal(result.items[0].work.unavailable, true)
+  assert.equal((await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: false })).status, 200)
+  assert.equal((await request('/api/viewing/tracking')).data.total, 0)
 })
