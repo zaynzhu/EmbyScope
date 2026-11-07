@@ -3,6 +3,21 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func traktLocalizedTitlesPreserveOriginalAndEpisodePosition() throws {
+    var fields: [String: Any] = ["id": "episode:1", "type": "episode", "title": "Pilot", "showTitle": "Original Show", "season": 1, "episode": 2]
+    func item() throws -> TraktItem {
+      try JSONDecoder().decode(TraktItem.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
+    #expect(try item().displayTitle == "Original Show")
+    fields["localizedTitle"] = "中文剧名"
+    #expect(try item().displayTitle == "中文剧名")
+    #expect(try item().subtitle == "第 1 季 · 第 2 集 · Pilot")
+    #expect(try item().title == "Pilot")
+    fields = ["id": "movie:1", "type": "movie", "title": "Original Movie"]
+    #expect(try item().displayTitle == "Original Movie")
+    fields["localizedTitle"] = "中文电影"
+    #expect(try item().displayTitle == "中文电影")
+  }
   @Test func doubanImportedCommentIsPreservedAndIdenticalIntroIsFlagged() throws {
     let data: [String: Any] = ["id": "123", "type": "Movie", "title": "测试电影", "comment": "导演 / 年份", "intro": "导演 / 年份"]
     let item = try JSONDecoder().decode(DoubanItem.self, from: JSONSerialization.data(withJSONObject: data))

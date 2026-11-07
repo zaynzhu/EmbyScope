@@ -323,8 +323,14 @@ test('Trakt 本机 API 保留桌面密钥、写入来源校验与离线保护', 
   t.after(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }) })
   const url = `http://127.0.0.1:${app.server.address().port}`
   assert.equal((await fetch(`${url}/api/trakt/status`)).status, 403)
+  assert.equal((await fetch(`${url}/api/trakt/titles/movies/1`)).status, 403)
   const headers = { 'x-embyscope-desktop': 'fixture-key', 'x-embyscope': '1', 'content-type': 'application/json' }
   assert.equal((await fetch(`${url}/api/trakt/status`, { headers })).status, 200)
+  app.store.db.prepare('INSERT INTO trakt_cache VALUES(?,?,?)').run('recent', JSON.stringify([{ id: 'movie:1', type: 'movie', traktId: '1', title: 'Original' }]), WHEN)
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/1', '中文名', null, 0)
+  const titleResponse = await fetch(`${url}/api/trakt/titles/movies/1`, { headers })
+  assert.equal(titleResponse.status, 200)
+  assert.deepEqual(await titleResponse.json(), { localizedTitle: '中文名' })
   assert.equal((await fetch(`${url}/api/trakt/connect`, { headers, method: 'POST', body: '{}' })).status, 409)
   assert.equal((await fetch(`${url}/api/trakt/connect`, { headers: { ...headers, origin: 'https://example.com' }, method: 'POST', body: '{}' })).status, 403)
   assert.equal((await fetch(`${url}/api/trakt/automatic-sync`, { method: 'PUT', body: '{"enabled":true}' })).status, 403)
@@ -430,4 +436,105 @@ test('Trakt 海报支持加密 TMDB 读取令牌，按类型和 ID 获取，图�
   assert.equal((await service.posters.get('movies', '1')).mime, 'image/jpeg')
   assert.equal(calls.filter(call => call.url.hostname === 'api.themoviedb.org').length, 1)
   await assert.rejects(service.request('/movies/1', { body: {}, signal: new AbortController().signal }), /不允许修改/)
+})
+
+test('Trakt 中文名独立于旧海报补全，同剧共用且中英文均可搜索，离线仍可展示', async t => {
+  const { service, store, calls } = fixture(t, url => {
+    if (url.pathname === '/shows/2') return Response.json({ ids: { trakt: 2, tmdb: 22 } })
+    if (url.hostname === 'api.themoviedb.org') {
+      assert.equal(url.searchParams.get('language'), 'zh-CN')
+      return Response.json(url.pathname === '/3/movie/11'
+        ? { id: 11, title: '中文电影', poster_path: '/movie.jpg' }
+        : { id: 22, name: '中文剧集', poster_path: null })
+    }
+    return defaultResponse(url.pathname)
+  })
+  service.start(); await service.job
+  service.posters.configure({ tmdbToken: 'fixture.private.token' })
+  store.db.prepare('INSERT INTO trakt_posters VALUES(?,?,?,?)').run('movies/1', 'image/jpeg', Buffer.from([255, 216, 255, 1]), Date.now())
+  const [movieTitle, showTitle, sameShow] = await Promise.all([
+    service.posters.metadata('movies', '1'), service.posters.metadata('shows', '2'), service.posters.metadata('shows', '2')
+  ])
+  assert.equal(movieTitle.localizedTitle, '中文电影')
+  assert.equal(showTitle.localizedTitle, '中文剧集')
+  assert.deepEqual(showTitle, sameShow)
+  assert.equal(calls.filter(call => call.url.hostname === 'api.themoviedb.org').length, 2)
+  assert.equal(service.home().recent.find(item => item.type === 'movie').localizedTitle, '中文电影')
+  for (const kind of ['recent', 'watched']) {
+    assert.equal(service.list(new URLSearchParams({ kind, q: '中文剧集' })).total, 1)
+    assert.equal(service.list(new URLSearchParams({ kind, q: '模拟剧集' })).total, 1)
+  }
+  assert.equal(service.list(new URLSearchParams({ q: '模拟电影' })).items[0].title, '模拟电影')
+  const count = calls.length
+  service.offline = () => true
+  assert.equal((await service.posters.metadata('shows', '2')).localizedTitle, '中文剧集')
+  assert.equal((await service.posters.get('movies', '1')).mime, 'image/jpeg')
+  assert.equal(calls.length, count)
+  await assert.rejects(service.posters.metadata('movies', '999'), /没有这条/)
+})
+
+test('Trakt 中文名与新海报共用一次详情请求，图片失败仍保留片名', async t => {
+  const { service, calls } = fixture(t, url => {
+    if (url.hostname === 'api.themoviedb.org') return Response.json({ id: 11, title: '中文电影', poster_path: '/fixture.jpg' })
+    if (url.hostname === 'image.tmdb.org') return new Response(null, { status: 403 })
+    return defaultResponse(url.pathname)
+  })
+  service.start(); await service.job
+  service.posters.configure({ tmdbToken: 'fixture.private.token' })
+  await Promise.all([service.posters.metadata('movies', '1'), assert.rejects(service.posters.get('movies', '1'), /海报暂不可用/)])
+  assert.equal(calls.filter(call => call.url.hostname === 'api.themoviedb.org').length, 1)
+  assert.equal(service.home().recent.find(item => item.type === 'movie').localizedTitle, '中文电影')
+})
+
+test('Trakt 无配置、无译名保留原名，缓存缺省结果，错误作品不入库', async t => {
+  let wrongId = false
+  const { service, store, calls } = fixture(t, url => {
+    if (url.hostname === 'api.themoviedb.org') return Response.json({ id: wrongId ? 99 : 11, title: '   ', poster_path: null })
+    return defaultResponse(url.pathname)
+  })
+  service.start(); await service.job
+  const count = calls.length
+  assert.equal((await service.posters.metadata('movies', '1')).localizedTitle, null)
+  assert.equal(calls.length, count)
+  service.posters.configure({ tmdbToken: 'fixture.private.token' })
+  assert.equal((await service.posters.metadata('movies', '1')).localizedTitle, null)
+  await service.posters.metadata('movies', '1')
+  assert.equal(calls.length, count + 1)
+  assert.equal(service.home().recent.find(item => item.type === 'movie').title, '模拟电影')
+  wrongId = true
+  service.now = () => Date.now() + 86400001
+  await assert.rejects(service.posters.metadata('movies', '1'), /标识不符/)
+  assert.equal(store.db.prepare('SELECT localizedTitle FROM trakt_metadata').get().localizedTitle, null)
+})
+
+test('Trakt 中文名请求在换配置或断开后不能回写，离线阻止新补全', async t => {
+  let release
+  let started
+  let gate
+  const { service, store } = fixture(t, async url => {
+    if (url.hostname === 'api.themoviedb.org') {
+      started()
+      await gate
+      return Response.json({ id: 11, title: '旧账号中文名', poster_path: null })
+    }
+    return defaultResponse(url.pathname)
+  })
+  service.start(); await service.job
+  service.posters.configure({ tmdbToken: 'fixture.private.token' })
+  for (const clear of [() => service.posters.configure({ tmdbToken: 'fixture.changed.token' }), () => service.disconnect()]) {
+    gate = new Promise(resolve => { release = resolve })
+    const entered = new Promise(resolve => { started = resolve })
+    const pending = service.posters.metadata('movies', '1')
+    const rejected = assert.rejects(pending)
+    await entered
+    clear()
+    release()
+    await rejected
+    assert.equal(store.db.prepare('SELECT count(*) AS count FROM trakt_metadata').get().count, 0)
+  }
+  // 已断开账号不能查询旧记录。
+  await assert.rejects(service.posters.metadata('movies', '1'), /没有这条/)
+  store.db.prepare('INSERT INTO trakt_cache VALUES(?,?,?)').run('recent', JSON.stringify([{ type: 'movie', traktId: '1' }]), WHEN)
+  service.offline = () => true
+  await assert.rejects(service.posters.metadata('movies', '1'), /离线/)
 })

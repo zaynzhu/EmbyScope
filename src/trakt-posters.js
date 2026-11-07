@@ -20,21 +20,26 @@ export class TraktPosters {
   constructor(service) {
     this.service = service
     this.jobs = new Map()
+    this.metadataJobs = new Map()
     this.retired = new Set()
     this.tmdbRetryAt = 0
     this.controller = new AbortController()
     service.store.db.exec('CREATE TABLE IF NOT EXISTS trakt_posters (key TEXT PRIMARY KEY, mime TEXT, data BLOB, checkedAt INTEGER NOT NULL)')
+    service.store.db.exec('CREATE TABLE IF NOT EXISTS trakt_metadata (key TEXT PRIMARY KEY, localizedTitle TEXT, posterUrl TEXT, checkedAt INTEGER NOT NULL)')
   }
   clear() {
     this.controller.abort()
     for (const job of this.jobs.values()) this.retired.add(job)
+    for (const job of this.metadataJobs.values()) this.retired.add(job)
     this.jobs.clear()
+    this.metadataJobs.clear()
     this.controller = new AbortController()
     this.service.store.db.exec('DELETE FROM trakt_posters')
+    this.service.store.db.exec('DELETE FROM trakt_metadata')
   }
   async close() {
     this.controller.abort()
-    await Promise.allSettled([...this.jobs.values(), ...this.retired])
+    await Promise.allSettled([...this.jobs.values(), ...this.metadataJobs.values(), ...this.retired])
   }
   configure({ tmdbToken }) {
     if (typeof tmdbToken !== 'string' || (tmdbToken.trim() && !/^[A-Za-z0-9_.-]{16,2048}$/.test(tmdbToken.trim()))) throw new RemoteError('请输入有效的 TMDB API 读取令牌或 API Key', 400)
@@ -42,13 +47,60 @@ export class TraktPosters {
     this.service.write('traktPosterCredentials', { tmdbToken: tmdbToken.trim() }, true)
     return this.service.status()
   }
+  matches(kind, mediaId) {
+    const path = `api/trakt/posters/${kind}/${mediaId}`
+    const matches = this.service.store.db.prepare('SELECT data FROM trakt_cache').all()
+      .flatMap(row => JSON.parse(row.data)).filter(item => withPoster(item).posterPath === path)
+    if (!matches.length) throw new RemoteError('没有这条 Trakt 记录', 404)
+    return matches
+  }
+  localized(items) {
+    const titles = new Map(this.service.store.db.prepare('SELECT key, localizedTitle FROM trakt_metadata').all()
+      .map(row => [`api/trakt/posters/${row.key}`, row.localizedTitle]))
+    return items.map(item => {
+      const result = withPoster(item)
+      return { ...result, localizedTitle: titles.get(result.posterPath) ?? null }
+    })
+  }
+  async metadata(kind, mediaId) {
+    const service = this.service
+    const matches = this.matches(kind, mediaId)
+    const key = `${kind}/${mediaId}`
+    const cached = service.store.db.prepare('SELECT localizedTitle, posterUrl, checkedAt FROM trakt_metadata WHERE key=?').get(key)
+    if (cached && (service.offline() || service.now() - cached.checkedAt < 86400000)) return cached
+    const token = service.read('traktPosterCredentials', true)?.tmdbToken
+    if (!token) return { localizedTitle: null, posterUrl: null }
+    service.ensureOnline()
+    if (this.metadataJobs.has(key)) return this.metadataJobs.get(key)
+    const signal = this.controller.signal
+    const job = this.downloadMetadata(kind, mediaId, matches, token, signal).finally(() => {
+      this.retired.delete(job)
+      if (this.metadataJobs.get(key) === job) this.metadataJobs.delete(key)
+    })
+    this.metadataJobs.set(key, job)
+    return job
+  }
+  async downloadMetadata(kind, mediaId, matches, token, signal) {
+    const service = this.service
+    let tmdbId = matches.map(item => kind === 'movies' ? item.tmdbId : item.showTmdbId).find(value => /^[1-9]\d{0,19}$/.test(value ?? ''))
+    if (!tmdbId) {
+      const { data } = await service.request(`/${kind}/${mediaId}?extended=full`, { clientId: service.credentials().clientId, signal })
+      signal.throwIfAborted()
+      if (String(data?.ids?.trakt) !== mediaId) throw new RemoteError('Trakt 作品标识不符', 502)
+      tmdbId = String(data.ids.tmdb ?? '')
+    }
+    const result = /^[1-9]\d{0,19}$/.test(tmdbId ?? '')
+      ? await this.tmdbDetails(kind, tmdbId, token, signal) : { localizedTitle: null, posterUrl: null }
+    signal.throwIfAborted()
+    service.ensureOnline()
+    service.store.db.prepare('INSERT OR REPLACE INTO trakt_metadata VALUES(?,?,?,?)')
+      .run(`${kind}/${mediaId}`, result.localizedTitle, result.posterUrl, service.now())
+    return result
+  }
   async get(kind, mediaId) {
     const service = this.service
     const key = `${kind}/${mediaId}`
-    const path = `api/trakt/posters/${key}`
-    const matches = service.store.db.prepare('SELECT data FROM trakt_cache').all()
-      .flatMap(row => JSON.parse(row.data)).filter(item => withPoster(item).posterPath === path)
-    if (!matches.length) throw new RemoteError('没有这条 Trakt 记录', 404)
+    const matches = this.matches(kind, mediaId)
     const cached = service.store.db.prepare('SELECT * FROM trakt_posters WHERE key=?').get(key)
     if (cached?.data) return { buffer: Buffer.from(cached.data), mime: cached.mime }
     if (cached && service.now() - cached.checkedAt < 86400000) throw new RemoteError('Trakt 暂无此作品海报', 404)
@@ -62,7 +114,7 @@ export class TraktPosters {
     this.jobs.set(key, job)
     return job
   }
-  async tmdbPoster(kind, mediaId, token, signal) {
+  async tmdbDetails(kind, mediaId, token, signal) {
     const service = this.service
     return service.limiter.run('tmdb', async () => {
       service.ensureOnline()
@@ -90,23 +142,25 @@ export class TraktPosters {
       let data
       try { data = JSON.parse(Buffer.concat(chunks)) } catch { throw new RemoteError('TMDB 数据格式异常', 502) }
       if (String(data?.id) !== mediaId) throw new RemoteError('TMDB 海报作品标识不符', 502)
-      return /^\/[A-Za-z0-9_-]+\.(jpg|png)$/.test(data.poster_path ?? '') ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : null
+      const title = kind === 'movies' ? data.title : data.name
+      return {
+        localizedTitle: typeof title === 'string' && title.trim() && title.length <= 500 ? title.trim() : null,
+        posterUrl: /^\/[A-Za-z0-9_-]+\.(jpg|png)$/.test(data.poster_path ?? '') ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : null
+      }
     }, signal)
   }
   async download(kind, mediaId, matches, signal) {
     const service = this.service
     const key = `${kind}/${mediaId}`
     const tmdbToken = service.read('traktPosterCredentials', true)?.tmdbToken
-    let tmdbId = matches.map(item => kind === 'movies' ? item.tmdbId : item.showTmdbId).find(value => /^[1-9]\d{0,19}$/.test(value ?? ''))
     let url = tmdbToken ? null : matches.map(item => posterUrl(item.posterUrl)).find(Boolean)
-    if (tmdbToken ? !tmdbId : !url) {
+    if (tmdbToken) url = (await this.metadata(kind, mediaId)).posterUrl
+    else if (!url) {
       const { data } = await service.request(`/${kind}/${mediaId}?extended=full`, { clientId: service.credentials().clientId, signal })
       signal.throwIfAborted()
       if (String(data?.ids?.trakt) !== mediaId) throw new RemoteError('Trakt 海报作品标识不符', 502)
-      tmdbId = String(data.ids.tmdb ?? '')
       url = posterUrl(data.images?.poster?.[0])
     }
-    if (tmdbToken) url = /^[1-9]\d{0,19}$/.test(tmdbId ?? '') ? await this.tmdbPoster(kind, tmdbId, tmdbToken, signal) : null
     if (!url) {
       signal.throwIfAborted()
       service.store.db.prepare('INSERT OR REPLACE INTO trakt_posters VALUES(?,NULL,NULL,?)').run(key, service.now())

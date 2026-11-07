@@ -7,6 +7,8 @@ struct TraktCard: View {
   @State private var image: NSImage?
   @State private var loading = false
   @State private var retry = 0
+  @State private var localizedTitle: String?
+  private var displayTitle: String { localizedTitle ?? item.displayTitle }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -36,12 +38,22 @@ struct TraktCard: View {
           }
         }.clipShape(RoundedRectangle(cornerRadius: 10))
       }.aspectRatio(2 / 3, contentMode: .fit)
-        .accessibilityLabel("\(item.displayTitle)海报")
-      Text(item.displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(item.displayTitle)
+        .accessibilityLabel("\(displayTitle)海报")
+      Text(displayTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(displayTitle)
       Text(item.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1).help(item.subtitle)
       Text("\(item.pausedAt == nil ? "已看" : "进度更新") · \(displayDate(item.pausedAt ?? item.watchedAt))")
         .font(.system(size: 10)).foregroundStyle(Theme.secondary).lineLimit(1)
       if let plays = item.plays { Text("累计观看 \(plays) 次").font(.system(size: 10)).foregroundStyle(Theme.secondary) }
+    }
+    .task(id: "title-\(item.posterPath ?? item.id)-\(app.trakt.status?.updatedAt ?? "")-\(retry)-\(app.trakt.imagesRevision)") {
+      guard let path = item.posterPath, let client = app.client else { return }
+      localizedTitle = nil
+      // 中文名与图片共用后台详情缓存及图片连接池，不占用列表、状态请求的连接。
+      if let data = try? await client.data(path.replacingOccurrences(of: "/posters/", with: "/titles/"), image: true),
+         let title = try? JSONDecoder().decode(TraktTitle.self, from: data) {
+        guard !Task.isCancelled else { return }
+        localizedTitle = title.localizedTitle
+      }
     }
     .task(id: "\(item.posterPath ?? item.id)-\(app.trakt.status?.updatedAt ?? "")-\(retry)-\(app.trakt.imagesRevision)") {
       guard let path = item.posterPath, let client = app.client else { return }

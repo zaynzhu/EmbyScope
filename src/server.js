@@ -177,6 +177,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
       if (path === '/api/trakt/poster-settings' && method === 'PUT') return send(response, 200, trakt.posters.configure(await readBody(request)))
       if (path === '/api/trakt/home' && method === 'GET') return send(response, 200, trakt.home())
+      const traktTitle = path.match(/^\/api\/trakt\/titles\/(movies|shows)\/([1-9]\d{0,19})$/)
+      if (traktTitle && method === 'GET') {
+        const metadata = await trakt.posters.metadata(traktTitle[1], traktTitle[2])
+        return send(response, 200, { localizedTitle: metadata.localizedTitle })
+      }
       const traktPoster = path.match(/^\/api\/trakt\/posters\/(movies|shows)\/([1-9]\d{0,19})$/)
       if (traktPoster && method === 'GET') {
         const image = await trakt.posters.get(traktPoster[1], traktPoster[2])

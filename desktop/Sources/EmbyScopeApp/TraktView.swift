@@ -65,6 +65,8 @@ struct TraktView: View {
       }
       Text(model.kind == "recent" ? "最近一页已看事件，重复观看按作品保留最新一次。未看完的内容在“继续观看”中。" : model.kind == "watched" ? "完整同步成功后的已看电影与单集；看过一集不代表整部剧看完。" : "最近上报的进度快照，不代表正在播放；重新观看的内容可能同时存在于已看记录中。")
         .font(.caption).foregroundStyle(Theme.secondary)
+      Text("中文片名随浏览补全，暂未补全时可用原名搜索。")
+        .font(.caption).foregroundStyle(Theme.secondary)
       if let error = model.error { HStack { Text(error); Button("重试列表") { Task { if let client = app.client { await model.load(client, page: model.retryPage) } } } }.font(.callout).foregroundStyle(Theme.accent) }
       ScrollView {
         if let result = model.result {

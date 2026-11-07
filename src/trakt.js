@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { RateLimiter, RemoteError } from './emby.js'
-import { TraktPosters, posterUrl, withPoster } from './trakt-posters.js'
+import { TraktPosters, posterUrl } from './trakt-posters.js'
 
 const API_ORIGIN = 'https://api.trakt.tv'
 const AUTH_ORIGIN = 'https://auth.trakt.tv'
@@ -79,16 +79,16 @@ export class TraktService {
     const q = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
     const type = params.get('type') || ''
     if (type && !['movie', 'episode'].includes(type)) throw new RemoteError('影视类型无效', 400)
-    const items = (row ? JSON.parse(row.data) : []).filter(item => (!type || item.type === type) && (!q || `${item.title} ${item.showTitle || ''}`.toLocaleLowerCase().includes(q)))
+    const items = this.posters.localized(row ? JSON.parse(row.data) : []).filter(item => (!type || item.type === type) && (!q || `${item.title} ${item.showTitle || ''} ${item.localizedTitle || ''}`.toLocaleLowerCase().includes(q)))
     const pages = Math.max(1, Math.ceil(items.length / 24))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page'), 10) || 1))
-    return { items: items.slice((page - 1) * 24, page * 24).map(withPoster), total: items.length, pages, page, updatedAt: row?.updatedAt ?? null, available: !!row }
+    return { items: items.slice((page - 1) * 24, page * 24), total: items.length, pages, page, updatedAt: row?.updatedAt ?? null, available: !!row }
   }
   home() {
     const collection = kind => {
       const row = this.store.db.prepare('SELECT data FROM trakt_cache WHERE kind=?').get(kind)
       const seen = new Set()
-      return (row ? JSON.parse(row.data) : []).map(withPoster).filter(item => {
+      return this.posters.localized(row ? JSON.parse(row.data) : []).filter(item => {
         const key = item.posterPath || item.id
         if (seen.has(key)) return false
         seen.add(key)

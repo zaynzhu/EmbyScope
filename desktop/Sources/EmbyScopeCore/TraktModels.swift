@@ -38,7 +38,8 @@ public struct TraktItem: Decodable, Identifiable {
   public let progress: Double?
   public let plays: Int?
   public let posterPath: String?
-  public var displayTitle: String { showTitle ?? title }
+  public let localizedTitle: String?
+  public var displayTitle: String { localizedTitle ?? showTitle ?? title }
   public var subtitle: String {
     if type == "episode" {
       let number = "第 \(episode ?? 0) 集"
@@ -47,6 +48,10 @@ public struct TraktItem: Decodable, Identifiable {
     }
     return year.map { "电影 · \($0)" } ?? "电影"
   }
+}
+
+public struct TraktTitle: Decodable {
+  public let localizedTitle: String?
 }
 
 public struct TraktList: Decodable {
