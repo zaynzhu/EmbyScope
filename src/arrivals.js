@@ -77,6 +77,9 @@ export class ArrivalService {
         for (const key of previous.keys()) if (!active.has(key)) this.store.db.prepare('DELETE FROM viewing_arrival_baselines WHERE key=?').run(key)
         for (const item of observations) {
           const before = previous.get(item.key)
+          // 全库任务先保存 catalog，再读取其他集合；期间打开页面不能吃掉待提交的变化。
+          const pendingSource = this.store.servers().some(row => this.viewing.service.jobs.has(row.id) && item.proof.some(key => key.startsWith(`${row.id}:`)))
+          if (!change && pendingSource && before?.state === 'missing' && item.state === 'available' && before.fingerprint === item.fingerprint) continue
           const changedKey = change && `${change.serverId}:${change.kind}`
           const changedProof = changedKey && item.proof.includes(changedKey) && Date.parse(item.evidence[changedKey]) > (Date.parse(before?.evidence?.[changedKey]) || 0)
           if (before?.state === 'missing' && item.state === 'available' && before.fingerprint === item.fingerprint && before.validUntil > now && item.validUntil > now && changedProof) {

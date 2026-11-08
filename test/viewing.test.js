@@ -556,3 +556,28 @@ test('月度回顾独立分页、空态、无效和未来日期不计入，离�
   assert.equal(page.trakt.page, 1)
   assert.equal(page.douban.page, 2)
 })
+
+test('全库同步中读取提示页不吞掉尚未完成提交的入库变化', async t => {
+  const { app, request } = await fixture(t)
+  app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  app.store.db.prepare('UPDATE servers SET secret=?').run(app.store.encrypt({ token: 'fixture', userId: 'fixture' }))
+  let resumeViews, enteredViews
+  const waiting = new Promise(resolve => { enteredViews = resolve })
+  const gate = new Promise(resolve => { resumeViews = resolve })
+  app.service.client = {
+    catalog: async () => ({ mode: 'full', items: [{ Id: 'film', Type: 'Movie', Name: 'Original Film', ProviderIds: { Tmdb: '11' } }] }),
+    request: async (_, path) => {
+      if (path.endsWith('/Views')) { enteredViews(); await gate }
+      return path.includes('/Latest') ? [] : { Items: [] }
+    }
+  }
+  const sync = app.service.refresh('a', { full: true })
+  await waiting
+  try {
+    assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+    assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  } finally { resumeViews() }
+  await sync
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+})
