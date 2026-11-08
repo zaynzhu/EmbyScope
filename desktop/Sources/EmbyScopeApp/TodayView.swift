@@ -6,7 +6,7 @@ struct TodayView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
       HStack {
-        SectionTitle(title: "今天看什么", subtitle: "继续上次的故事，或从已收录的关注作品中挑一部 · 全部服务器")
+        SectionTitle(title: "今天看什么", subtitle: "从已收录的关注作品中挑一部 · 全部服务器")
         Spacer()
         if app.today.loading { ProgressView().controlSize(.small) }
         Button("入库提示 · \(app.arrivals.result?.unread ?? 0) 未读") { app.navigate(to: .arrivals) }
@@ -15,30 +15,6 @@ struct TodayView: View {
       }
       if let error = app.today.error { Text("读取失败，保留上次结果：\(error)").font(.caption).foregroundStyle(Theme.accent) }
       if let today = app.today.result {
-        HStack {
-          Text("继续看").font(.title3.weight(.semibold))
-          Spacer()
-          if today.resume.isEmpty {
-            Button("全部续播") { app.trakt.kind = "playback"; app.trakt.query = ""; app.trakt.type = ""; app.navigate(to: .trakt) }
-          } else { Button("查看片库") { app.navigate(to: .library) } }
-        }
-        if !today.playback.isEmpty {
-          ScrollView(.horizontal, showsIndicators: true) {
-            LazyHStack(alignment: .top, spacing: 20) {
-              ForEach(today.playback) { item in TraktCard(item: item).frame(width: 165) }
-            }.padding(.bottom, 8)
-          }
-          Text("Trakt 进度快照 · 更新 \(displayDate(today.updatedAt)) · 不代表正在播放").font(.caption).foregroundStyle(Theme.secondary)
-        } else if !today.resume.isEmpty {
-          ScrollView(.horizontal, showsIndicators: true) {
-            LazyHStack(alignment: .top, spacing: 18) {
-              ForEach(today.resume, id: \.key) { item in MediaCard(item: item, compact: true).frame(width: 218) }
-            }.padding(.bottom, 8)
-          }
-          Text("来自服务器继续观看缓存；不代表正在播放。").font(.caption).foregroundStyle(Theme.secondary)
-        } else {
-          Text("暂无续播进度。可以从下方已收录的关注作品里挑选。").font(.callout).foregroundStyle(Theme.secondary)
-        }
         HStack(alignment: .top, spacing: 20) {
           VStack(alignment: .leading, spacing: 12) {
             sectionHeader("追剧下一集已收录", total: today.nextTotal, page: .tracking)

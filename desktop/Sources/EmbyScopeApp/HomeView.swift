@@ -22,8 +22,6 @@ struct HomeView: View {
             Text(Date.now.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
               .font(.system(size: 12)).foregroundStyle(Theme.secondary)
           }
-          TodayView()
-          Divider()
           if hasTrakt {
             Picker("观看记录来源", selection: $serverRecords) {
               Text("Trakt 观看").tag(false)
@@ -107,6 +105,8 @@ struct HomeView: View {
               }
             }
           } else if app.loading { ProgressView("正在读取本地快照…").frame(maxWidth: .infinity, minHeight: 300) }
+          Divider()
+          TodayView()
         }.padding(30).frame(maxWidth: 1300).frame(maxWidth: .infinity)
           .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 10)
       }

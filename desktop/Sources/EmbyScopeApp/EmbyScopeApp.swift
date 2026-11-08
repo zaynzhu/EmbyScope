@@ -115,50 +115,56 @@ private struct RootView: View {
   }
   private var header: some View {
     @Bindable var app = app
-    return HStack(spacing: 16) {
-      HStack(spacing: 9) {
-        Image(systemName: "viewfinder").font(.system(size: 21, weight: .medium)).foregroundStyle(Theme.accent)
-        VStack(alignment: .leading, spacing: 1) {
-          Text("映览").font(.system(size: 16, weight: .bold))
-          Text("EmbyScope").font(.system(size: 9, weight: .medium)).tracking(1).foregroundStyle(Theme.secondary)
-        }
-      }.padding(.trailing, 8)
-      HStack(spacing: 18) {
-        ForEach([Page.home, .library, .trakt, .tracking, .watchlist, .search], id: \.self) { page in
-          Button {
-            withAnimation(app.animation) {
-              app.navigate(to: page)
-            }
-          } label: {
-            VStack(spacing: 8) {
-              Text(page.rawValue).font(.system(size: 12, weight: app.page == page ? .semibold : .regular))
-                .foregroundStyle(app.page == page ? Theme.text : Theme.secondary)
-              Capsule().fill(app.page == page ? Theme.accent : .clear).frame(width: 18, height: 2)
-            }.padding(.top, 10)
-          }.buttonStyle(.plain)
-        }
+    return VStack(spacing: 0) {
+      HStack(spacing: 16) {
+        HStack(spacing: 9) {
+          Image(systemName: "viewfinder").font(.system(size: 21, weight: .medium)).foregroundStyle(Theme.accent)
+          VStack(alignment: .leading, spacing: 1) {
+            Text("映览").font(.system(size: 16, weight: .bold))
+            Text("EmbyScope").font(.system(size: 9, weight: .medium)).tracking(1).foregroundStyle(Theme.secondary)
+          }
+        }.padding(.trailing, 8)
+        navigation([.home, .overview, .library, .douban, .duplicates, .trakt, .settings])
+        Spacer(minLength: 8)
+        if app.loading { ProgressView().controlSize(.small) }
+        Button { Task { await app.loadScope() } } label: { Image(systemName: "arrow.clockwise") }
+          .buttonStyle(.plain).disabled(app.loading)
+          .help("刷新本地快照，不触发远端同步（⌘R）").accessibilityLabel("刷新本地快照")
+        Button {
+          withAnimation(app.animation) { app.revealAll.toggle(); app.revealed = [] }
+        } label: { Image(systemName: app.revealAll ? "eye" : "eye.slash") }.buttonStyle(.plain)
+          .help(app.revealAll ? "重新遮挡所有 NSFW 海报" : "本次会话显示全部 NSFW 海报")
+          .accessibilityLabel(app.revealAll ? "重新遮挡海报" : "显示全部海报")
+        Picker("服务器", selection: $app.server) {
+          Text("全部服务器").tag("all")
+          ForEach(app.servers) { server in Text(server.name).tag(server.id) }
+        }.labelsHidden().frame(width: 166)
+          .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search || app.page == .arrivals || app.page == .monthly)
+          .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
+      }.padding(.horizontal, 26).frame(height: 65)
+      Rectangle().fill(Theme.line).frame(height: 1)
+      HStack(spacing: 22) {
+        Text("观影助手").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+        navigation([.tracking, .watchlist, .search, .arrivals, .monthly])
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 26).frame(height: 44)
+    }
+  }
+  private func navigation(_ pages: [Page]) -> some View {
+    HStack(spacing: 18) {
+      ForEach(pages, id: \.self) { page in
+        Button {
+          withAnimation(app.animation) { app.navigate(to: page) }
+        } label: {
+          VStack(spacing: 8) {
+            Text(page.rawValue).font(.system(size: 12, weight: app.page == page ? .semibold : .regular))
+              .foregroundStyle(app.page == page ? Theme.text : Theme.secondary)
+              .fixedSize()
+            Capsule().fill(app.page == page ? Theme.accent : .clear).frame(width: 18, height: 2)
+          }.padding(.top, 10).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+          .accessibilityAddTraits(app.page == page ? .isSelected : [])
       }
-      Menu([Page.arrivals, .monthly, .overview, .douban, .duplicates, .settings].contains(app.page) ? app.page.rawValue : "更多") {
-        ForEach([Page.arrivals, .monthly, .overview, .douban, .duplicates, .settings], id: \.self) { page in
-          Button(page.rawValue, systemImage: page.symbol) { app.navigate(to: page) }
-        }
-      }.menuStyle(.borderlessButton).fixedSize()
-      Spacer(minLength: 8)
-      if app.loading { ProgressView().controlSize(.small) }
-      Button { Task { await app.loadScope() } } label: { Image(systemName: "arrow.clockwise") }
-        .buttonStyle(.plain).disabled(app.loading)
-        .help("刷新本地快照，不触发远端同步（⌘R）").accessibilityLabel("刷新本地快照")
-      Button {
-        withAnimation(app.animation) { app.revealAll.toggle(); app.revealed = [] }
-      } label: { Image(systemName: app.revealAll ? "eye" : "eye.slash") }.buttonStyle(.plain)
-        .help(app.revealAll ? "重新遮挡所有 NSFW 海报" : "本次会话显示全部 NSFW 海报")
-        .accessibilityLabel(app.revealAll ? "重新遮挡海报" : "显示全部海报")
-      Picker("服务器", selection: $app.server) {
-        Text("全部服务器").tag("all")
-        ForEach(app.servers) { server in Text(server.name).tag(server.id) }
-      }.labelsHidden().frame(width: 166)
-        .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search || app.page == .arrivals || app.page == .monthly)
-        .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
-    }.padding(.horizontal, 26).frame(height: 65)
+    }
   }
 }
