@@ -38,7 +38,7 @@ EmbyScope is a personal dashboard for multiple Emby servers: one local administr
 
 - **Multiple libraries in one place**: switch between a server and an aggregate view; search films and series, and inspect libraries, recent additions, continue-watching items, and sources.
 - **Viewing records with clear provenance**: the Mac home screen shows Trakt history and playback progress, with an option to view server records; Douban ratings and short reviews remain separate.
-- **Daily viewing**: the home screen gathers playback progress, available next episodes, and watchlist resources. Reuse Chinese titles across pages, see in-app arrival notices for followed works, and review monthly Trakt works and Douban ratings separately.
+- **Daily viewing**: below viewing history and playback progress, the home screen suggests available next episodes and watchlist titles with library matches. Open arrival notices and monthly reviews from the second navigation row. Known Chinese titles appear across pages.
 - **Continue watching and plan ahead**: Chinese Trakt details link to library sources; track next-episode availability, keep a local watchlist with notes and pins, and search libraries, viewing records, and Douban ratings together.
 - **Duplicate and metadata inspection**: associate sources using provider IDs, distinguish duplicate clues from season and metadata issues, and read resource paths on demand.
 - **Episode checks on demand**: the Mac app checks gaps within observed episode-number ranges, handles combined episodes, and shows matching episodes on other sources. Insufficient evidence is marked unconfirmed.
@@ -55,7 +55,7 @@ EmbyScope is a personal dashboard for multiple Emby servers: one local administr
 | Douban watched list and poster completion | Supported | No corresponding UI yet |
 | Trakt history and playback progress | Supported | No corresponding UI yet |
 | Work matching, show tracking, local watchlist, unified search | Supported | No corresponding UI yet |
-| Today dashboard, arrival notices, monthly review | Supported | No corresponding UI yet |
+| Home recommendations, arrival notices, monthly review | Supported | No corresponding UI yet |
 | Episode audit and sync-history windows | Supported | No corresponding UI yet |
 | Startup authentication | Optional password, off by default | Administrator password required |
 | Runtime | Bundled Node.js, runs with the app | Separate Node.js service or container |
