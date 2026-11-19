@@ -68,6 +68,18 @@ export class DoubanService {
     const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('page')) || 1)))
     return { items: rows.slice((page - 1) * 24, page * 24), total: rows.length, page, pages }
   }
+  draw(params) {
+    const rating = params.get('rating')
+    const count = params.get('count')
+    if (!rating || !/^[1-5]$/.test(rating) || !['1', '3', '5'].includes(count)) {
+      throw new RemoteError('请选择 1 至 5 星及抽卡数量（1、3 或 5 张）', 400)
+    }
+    const rows = this.store.db.prepare(`
+      SELECT data, count(*) OVER () AS total FROM douban_items
+      WHERE json_extract(data, '$.rating') = ? ORDER BY random() LIMIT ?
+    `).all(Number(rating), Number(count))
+    return { items: rows.map(row => JSON.parse(row.data)), total: rows[0]?.total ?? 0 }
+  }
   start(mode) {
     if (!['full', 'incremental'].includes(mode)) throw new RemoteError('请选择全量或增量同步', 400)
     if (this.stopping || this.offline()) throw new RemoteError('离线模式不能同步豆瓣', 409)

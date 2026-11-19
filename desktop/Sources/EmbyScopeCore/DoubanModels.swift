@@ -36,6 +36,10 @@ public struct DoubanCollection: Decodable, Identifiable {
   public let revision: Int
   public let items: [DoubanItem]
 }
+public struct DoubanDraw: Decodable {
+  public let items: [DoubanItem]
+  public let total: Int
+}
 public struct DoubanStatus: Decodable {
   public struct Posters: Decodable {
     public struct S3: Decodable {

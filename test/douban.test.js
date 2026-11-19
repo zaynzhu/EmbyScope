@@ -254,3 +254,27 @@ test('豆瓣片单在离线数据库中按手选顺序持久保存，旧版本�
   assert.deepEqual(await (await request(base)).json(), [])
   assert.equal(app.store.db.prepare('SELECT count(*) AS total FROM douban_items').get().total, 2)
 })
+
+test('豆瓣回忆抽卡按实际豆瓣星级在全部已看中随机取 1、3 或 5 部且同轮不重复', async t => {
+  const { store, service, calls } = fixture(t)
+  const insert = store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)')
+  for (let index = 1; index <= 28; index++) {
+    const id = String(index)
+    const rating = index <= 25 ? 5 : index < 28 ? 4 : null
+    insert.run(id, 'Unknown', JSON.stringify({ id, type: 'Unknown', title: `作品 ${id}`, rating,
+      personalRating: 5, date: '2026-02-26', comment: '看完那天写的原短评' }))
+  }
+  const draw = (rating, count) => service.draw(new URLSearchParams({ rating, count }))
+  for (const count of [1, 3, 5]) {
+    const result = draw(5, count)
+    assert.equal(result.total, 25)
+    assert.equal(result.items.length, count)
+    assert.equal(new Set(result.items.map(item => item.id)).size, count)
+    assert.ok(result.items.every(item => item.rating === 5 && item.date === '2026-02-26' && item.comment === '看完那天写的原短评'))
+  }
+  assert.equal(draw(4, 5).items.length, 2)
+  assert.deepEqual(draw(1, 5), { items: [], total: 0 })
+  assert.throws(() => draw(5, 2), { status: 400 })
+  assert.throws(() => draw('unrated', 5), { status: 400 })
+  assert.deepEqual(calls, [])
+})

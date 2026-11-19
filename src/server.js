@@ -270,6 +270,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
       if (path === '/api/trakt/disconnect' && method === 'POST') return send(response, 200, trakt.disconnect())
       if (path === '/api/douban/status' && method === 'GET') return send(response, 200, douban.status())
       if (path === '/api/douban/items' && method === 'GET') return send(response, 200, douban.list(url.searchParams))
+      if (path === '/api/douban/draw' && method === 'GET') return send(response, 200, douban.draw(url.searchParams))
       if (path === '/api/douban/settings' && method === 'PUT') return send(response, 200, douban.configure(await readBody(request)))
       if (path === '/api/douban/sync' && method === 'POST') return send(response, 202, douban.start((await readBody(request)).mode))
       if (path === '/api/douban/cancel' && method === 'POST') return send(response, 200, douban.cancel())
