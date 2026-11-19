@@ -16,9 +16,12 @@ final class DoubanModel {
   var error: String?
   var statusError: String?
   private(set) var listRevision = 0
+  private(set) var collectionRevision = 0
   private var generation = 0
   private var statusGeneration = 0
   private var loadedFilters: [String: String]?
+
+  func invalidateCollections() { collectionRevision += 1 }
 
   func clear() {
     generation += 1

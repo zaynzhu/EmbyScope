@@ -30,6 +30,12 @@ public struct DoubanList: Decodable {
   public let page: Int
   public let pages: Int
 }
+public struct DoubanCollection: Decodable, Identifiable {
+  public let id: String
+  public let title: String
+  public let revision: Int
+  public let items: [DoubanItem]
+}
 public struct DoubanStatus: Decodable {
   public struct Posters: Decodable {
     public struct S3: Decodable {

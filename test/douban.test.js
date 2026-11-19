@@ -211,3 +211,46 @@ test('豆瓣API遵循桌面认证、来源校验和离线边界', async t => {
   assert.equal(app.douban.s3.config.secretKey, 'FIXTURE_SECRET')
   assert.equal(calls, 0)
 })
+
+test('豆瓣片单在离线数据库中按手选顺序持久保存，旧版本写入不会覆盖更新', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'embyscope-douban-collections-'))
+  const key = 'b'.repeat(64)
+  const options = { dataDir: directory, scheduler: false, desktopKey: key, offline: true,
+    doubanOptions: { fetchImpl: async () => assert.fail('片单操作不能联网') } }
+  let app = createApp(options)
+  const start = () => new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }) })
+  await start()
+  for (const id of ['1', '2']) {
+    app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run(id, 'Series', JSON.stringify({ id, type: 'Series', title: `剧集 ${id}` }))
+  }
+  const base = '/api/douban/collections'
+  const path = `${base}/11111111-1111-4111-8111-111111111111`
+  const headers = { 'X-EmbyScope-Desktop': key, 'Content-Type': 'application/json', 'X-EmbyScope': '1' }
+  const url = route => `http://127.0.0.1:${app.server.address().port}${route}`
+  const request = (route, method = 'GET', fields) => fetch(url(route), { method, headers, body: fields && JSON.stringify(fields) })
+  assert.equal((await fetch(url(base))).status, 403)
+  assert.deepEqual(await (await request(base)).json(), [])
+  const fields = { title: ' 2026 十大剧集 ', itemIds: ['2', '1'], revision: 0 }
+  assert.equal((await request(path, 'PUT', { ...fields, itemIds: ['2', '2'] })).status, 400)
+  assert.equal((await request(path, 'PUT', { ...fields, itemIds: ['3'] })).status, 409)
+  const created = await request(path, 'PUT', fields)
+  assert.equal(created.status, 200)
+  const first = await created.json()
+  assert.equal(first.title, '2026 十大剧集')
+  assert.deepEqual(first.items.map(item => item.id), ['2', '1'])
+  assert.deepEqual(await (await request(path, 'PUT', fields)).json(), first)
+
+  await app.close()
+  app = createApp(options)
+  await start()
+  assert.deepEqual(await (await request(base)).json(), [first])
+  const edited = await request(path, 'PUT', { ...fields, itemIds: ['1', '2'], revision: 1 })
+  assert.equal(edited.status, 200)
+  assert.deepEqual((await edited.json()).items.map(item => item.id), ['1', '2'])
+  assert.equal((await request(path, 'PUT', { ...fields, revision: 1 })).status, 409)
+  assert.equal((await request(path, 'DELETE', { revision: 1 })).status, 409)
+  assert.equal((await request(path, 'DELETE', { revision: 2 })).status, 200)
+  assert.deepEqual(await (await request(base)).json(), [])
+  assert.equal(app.store.db.prepare('SELECT count(*) AS total FROM douban_items').get().total, 2)
+})

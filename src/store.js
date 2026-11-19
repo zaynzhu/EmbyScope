@@ -49,6 +49,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS douban_items (
         id TEXT PRIMARY KEY, type TEXT NOT NULL, data TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS douban_collections (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, itemIds TEXT NOT NULL, revision INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS douban_images (
         id TEXT PRIMARY KEY REFERENCES douban_items(id), url TEXT NOT NULL,
         mime TEXT NOT NULL, data BLOB NOT NULL

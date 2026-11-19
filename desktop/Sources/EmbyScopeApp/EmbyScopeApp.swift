@@ -91,6 +91,7 @@ private struct RootView: View {
             case .overview: OverviewView()
             case .library, .duplicates: LibraryView()
             case .douban: DoubanView()
+            case .doubanCollections: DoubanCollectionsView()
             case .trakt: TraktView()
             case .tracking: TrackingView()
             case .watchlist: WatchlistView()
@@ -139,13 +140,13 @@ private struct RootView: View {
           Text("全部服务器").tag("all")
           ForEach(app.servers) { server in Text(server.name).tag(server.id) }
         }.labelsHidden().frame(width: 166)
-          .disabled(app.page == .douban || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search || app.page == .arrivals || app.page == .monthly)
+          .disabled(app.page == .douban || app.page == .doubanCollections || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search || app.page == .arrivals || app.page == .monthly)
           .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
       }.padding(.horizontal, 26).frame(height: 65)
       Rectangle().fill(Theme.line).frame(height: 1)
       HStack(spacing: 22) {
         Text("观影助手").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-        navigation([.tracking, .watchlist, .search, .arrivals, .monthly])
+        navigation([.tracking, .watchlist, .search, .arrivals, .monthly, .doubanCollections])
         Spacer(minLength: 0)
       }.padding(.horizontal, 26).frame(height: 44)
     }

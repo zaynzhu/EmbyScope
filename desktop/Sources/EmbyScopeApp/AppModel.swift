@@ -4,8 +4,9 @@ import EmbyScopeCore
 
 enum Page: String, CaseIterable {
   case home = "此刻", overview = "概览", library = "片库", douban = "豆瓣已看", duplicates = "重复与刮削排查", trakt = "Trakt 观看", tracking = "追剧", watchlist = "待看片单", search = "搜索", arrivals = "入库提示", monthly = "月度回顾", settings = "服务器设置"
+  case doubanCollections = "我的片单"
   var symbol: String {
-    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark"; case .search: "magnifyingglass"; case .arrivals: "bell"; case .monthly: "calendar" }
+    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark"; case .search: "magnifyingglass"; case .arrivals: "bell"; case .monthly: "calendar"; case .doubanCollections: "list.star" }
   }
 }
 
@@ -141,6 +142,7 @@ final class AppModel {
   }
   func loadScope() async {
     guard let client else { return }
+    if page == .doubanCollections { douban.invalidateCollections(); return }
     if page == .monthly { await monthly.load(client); return }
     if page == .arrivals { await arrivals.load(client); return }
     if page == .tracking { await tracking.load(client); return }

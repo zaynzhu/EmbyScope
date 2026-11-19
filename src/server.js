@@ -7,6 +7,7 @@ import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { Store } from './store.js'
 import { DoubanService } from './douban.js'
+import { DoubanCollections } from './douban-collections.js'
 import { TraktService } from './trakt.js'
 import { episodeAudit } from './episode-audit.js'
 import { Service } from './service.js'
@@ -54,6 +55,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
     retries: Math.min(2, Math.max(0, Number(process.env.REQUEST_RETRIES ?? 1) || 0))
   }), { cacheMinutes: Math.max(5, cacheMinutes), offline })
   const douban = new DoubanService(store, { ...doubanOptions, offline: () => service.offline })
+  const doubanCollections = new DoubanCollections(store)
   const trakt = new TraktService(store, { ...traktOptions, offline: () => service.offline })
   const viewing = new ViewingService(service, trakt)
   const tracking = new TrackingService(viewing)
@@ -226,6 +228,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         arrivals.observe()
         return send(response, 200, result)
       }
+      // 片单与待看片单一样，只修改本机偏好，离线时也可编辑。
+      if (path === '/api/douban/collections' && method === 'GET') return send(response, 200, doubanCollections.list())
+      const doubanCollection = path.match(/^\/api\/douban\/collections\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/)
+      if (doubanCollection && method === 'PUT') return send(response, 200, doubanCollections.save(doubanCollection[1], await readBody(request)))
+      if (doubanCollection && method === 'DELETE') return send(response, 200, doubanCollections.remove(doubanCollection[1], await readBody(request)))
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
       if (path === '/api/trakt/poster-settings' && method === 'PUT') return send(response, 200, trakt.posters.configure(await readBody(request)))
       if (path === '/api/trakt/home' && method === 'GET') return send(response, 200, trakt.home())
