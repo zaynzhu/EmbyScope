@@ -1,12 +1,12 @@
 # macOS 构建、安装包与隔离预览
 
-**结论速览：**构建App、更新Applications与生成DMG分别验收；用户只想先看效果时，直接打开独立离线预览，不覆盖正式App。
-**适用条件：**macOS14+ / Apple Silicon / fnm Node22.22.2 / SwiftUI，0.1.10；当前仅临时签名，跨机器Gatekeeper和公证未验证。
+**结论速览：**分别验收构建产物、DMG、已安装包和运行进程。确认当前版本时先查进程路径，再核对该包的版本和构建号。预览使用独立离线 App。
+**适用条件：**macOS 14+ / Apple Silicon / fnm Node 22.22.2 / SwiftUI。隔离预览从 0.1.10 有实证，运行版核对在 0.1.22、0.1.25 和 0.1.26 验证。跨机 Gatekeeper 和公证暂未验证。
 
-## ✅ 交付要验证包内版本，预览要隔离配置与网络（2026-10-23）
+## ✅ 分别核对发行包、已安装包与运行进程（2026-10-23）
 
 - **环境：**上述本机构建环境，SQLite业务内核作为子进程随包分发。
-- **为何值得记：**曾只更新App而遗漏DMG，导致安装包仍是旧版；还需区分“从磁盘映像运行”和“隔离预览”。
+- **为何值得记：**曾只更新 App 而遗漏 DMG，也曾需要确认安装替换是否生效。构建、挂载、安装与启动分别有自己的状态；不同版本的映像可以同时挂载。
 - **最终方案：**以下是本对话实际执行的命令；DMG脚本内部先构建App，完整安装/备份步骤仅在 [安装与备份](../macOS安装与备份.md) 维护。
 
 ```sh
@@ -14,11 +14,21 @@ scripts/test-macos.sh
 scripts/build-macos-dmg.sh
 ```
 
+- **运行版核对命令**：先查主进程路径和启动时间，再读取对应 App 的 `Info.plist`。下例为标准安装位置；若进程来自其他位置，使用进程路径所属的包。包版本可能在进程启动后改变，安装验收需确认旧进程已经退出且新进程已经启动。
+
+```sh
+ps -axo pid=,lstart=,args= | rg '[E]mbyScope.app/Contents/MacOS/EmbyScope'
+plutil -extract CFBundleShortVersionString raw /Applications/EmbyScope.app/Contents/Info.plist
+plutil -extract CFBundleVersion raw /Applications/EmbyScope.app/Contents/Info.plist
+```
+
 - **为什么这样做：**版本号从包内Info.plist提取，打包包含独立Node运行时、资源、Applications链接和中文说明。镜像生成后还需校验SHA-256、只读挂载核对版本/build、签名、可执行文件和后端源码一致性，不能用构建exit0替代最终包验收。
-- **验证证据：**本轮重新读取保留输出：`Test run with 24 tests in 2 suites passed`；`hdiutil: verify: checksum ... is VALID`（临时路径省略）。对话已完成0.1.10/build11只读挂载与SHA-256检查，详见 [macOS验收](../macOS验收记录.md) 0.1.10节。本地输出位于 `test-output/password-swift-tests.log`、`test-output/dmg-0.1.10-build.log`，非可移植依赖。
+- **验证证据**：0.1.10 / build 11 的只读挂载和校验见 [macOS 验收记录](../macOS验收记录.md)。2026-11-08 原始工具输出显示运行路径为 `/Applications/EmbyScope.app/Contents/MacOS/EmbyScope`，该包先为 `版本=0.1.22 build=23`，替换后出现新进程并读到 `版本=0.1.25 build=26`。同时查到挂载的 0.1.9 和 0.1.25，未核实用户是否曾从旧映像启动。0.1.26 交付记录中，打包完成时已安装版仍为 0.1.25。2026-11-19 用上方命令复核，进程从「应用程序」启动，已安装包与本地构建均为 0.1.26 / build 27。
 - **关键步骤：**测试 → 构建/签名 → DMG生成与校验 → 挂载检查 → 明确是预览还是安装。0.1.10预览使用新的bundle标识、独立SQLite与密钥、本地只读缓存副本，不复制账号令牌，强制offline并拒绝外部fetch；正式数据未改。
 - **易错点：**正式App从DMG直接运行仍使用正式配置，可能按原设置联网；同bundle已有实例会被激活，不能把旧窗口误当新版。退出前不要覆盖正在运行包。数据复制要用SQLite一致性备份，不能只拷贝运行中的主库漏掉WAL。
 - **交叉验证：**单agent自动测试、构建与原生界面核对；[桌面路线审查](../plans/macOS桌面版路线.md)记录原生界面复用业务内核的取舍。未做多agent精粹认定。
+
+> 修订 2026-11-19：补入 0.1.25 替换前后及 0.1.26 本机复查的证据，区分已安装与正在运行的版本。
 
 ## 🔶 长期常驻和跨机器分发（2026-10-23）
 
