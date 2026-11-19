@@ -19,10 +19,7 @@ struct DoubanView: View {
         Button("同步设置") { app.navigate(to: .settings) }
       }
       HStack {
-        TextField("搜索片名或别名", text: $model.query).textFieldStyle(.roundedBorder).frame(maxWidth: 330)
-        Picker("类型", selection: $model.type) {
-          Text("全部影视").tag(""); Text("电影").tag("Movie"); Text("剧集").tag("Series"); Text("未分类").tag("Unknown")
-        }.frame(width: 170)
+        DoubanFilters(model: model).frame(maxWidth: 600)
         Spacer()
         if let checkpoint = model.status?.checkpoint { Text("增量进度至 \(checkpoint)").font(.caption).foregroundStyle(Theme.secondary) }
       }
@@ -34,7 +31,7 @@ struct DoubanView: View {
       }
       ScrollView {
         if let result = model.result {
-          if result.items.isEmpty { EmptyState(title: "没有匹配的已看记录", message: result.total == 0 && model.status?.total == 0 ? "在设置中配置豆瓣账号并同步，已有 PixelReel 数据可一次性迁入。" : "试试其他片名或类型。") }
+          if result.items.isEmpty { EmptyState(title: "没有匹配的已看记录", message: model.status?.total == 0 ? "在设置中配置豆瓣账号并同步，已有 PixelReel 数据可一次性迁入。" : "试试其他片名、类型或星级。") }
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 18)], spacing: 18) {
             ForEach(result.items) { item in
               Button { selected = item } label: {
@@ -72,8 +69,8 @@ struct DoubanView: View {
           do { try await Task.sleep(for: .seconds(5)) } catch { return }
         } while !Task.isCancelled
       }
-      .task(id: [String(shouldReadStatus), model.query, model.type, String(model.listRevision)]) {
-        guard shouldReadStatus else { return }
+      .task(id: DoubanListTask(filters: model.filters, revision: model.listRevision, active: shouldReadStatus)) {
+        guard app.authenticated else { return }
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         if let client = app.client { await model.refreshList(client) }
       }
@@ -81,7 +78,33 @@ struct DoubanView: View {
   }
 }
 
-private struct DoubanPoster: View {
+private struct DoubanListTask: Equatable {
+  let filters: [String: String]
+  let revision: Int
+  let active: Bool
+}
+
+struct DoubanFilters: View {
+  @Bindable var model: DoubanModel
+  var body: some View {
+    HStack {
+      TextField("搜索片名或别名", text: $model.query).textFieldStyle(.roundedBorder)
+      Picker("类型", selection: $model.type) {
+        Text("全部影视").tag("")
+        Text("电影").tag("Movie")
+        Text("剧集").tag("Series")
+        Text("未分类").tag("Unknown")
+      }.fixedSize()
+      Picker("星级", selection: $model.rating) {
+        Text("全部星级").tag("")
+        ForEach((1...5).reversed(), id: \.self) { Text("\($0) 星").tag(String($0)) }
+        Text("未评分").tag("unrated")
+      }.fixedSize()
+    }
+  }
+}
+
+struct DoubanPoster: View {
   @Environment(AppModel.self) private var app
   let item: DoubanItem
   @State private var image: NSImage?
@@ -109,7 +132,7 @@ private struct DoubanPoster: View {
         defer { if !Task.isCancelled { loading = false } }
         guard let client = app.client else { return }
         do {
-          let data = try await client.data("api/douban/items/\(item.id)/poster")
+          let data = try await client.data("api/douban/items/\(item.id)/poster", image: true)
           guard !Task.isCancelled else { return }
           let thumbnail = await Task.detached(priority: .utility) { () -> CGImage? in
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }

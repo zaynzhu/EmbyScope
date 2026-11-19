@@ -57,8 +57,11 @@ export class DoubanService {
   list(params) {
     const q = (params.get('q') || '').trim().slice(0, 200).toLocaleLowerCase()
     const type = params.get('type') || ''
+    const rating = params.get('rating') || ''
+    if (rating && rating !== 'unrated' && !/^[1-5]$/.test(rating)) throw new RemoteError('请选择有效的豆瓣星级', 400)
     let rows = this.store.db.prepare('SELECT data FROM douban_items').all().map(row => JSON.parse(row.data))
     if (type) rows = rows.filter(item => item.type === type)
+    if (rating) rows = rows.filter(item => rating === 'unrated' ? item.rating == null : item.rating === Number(rating))
     if (q) rows = rows.filter(item => `${item.title} ${item.altTitle || ''}`.toLocaleLowerCase().includes(q))
     rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id))
     const pages = Math.max(1, Math.ceil(rows.length / 24))

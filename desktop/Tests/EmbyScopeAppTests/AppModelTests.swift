@@ -587,8 +587,12 @@ struct AppModelTests {
     let old = Task { await model.douban.load(model.client!) }
     let oldRequest = await requests.next()
     model.douban.query = "新搜索"
-    let new = Task { await model.douban.load(model.client!, clearResults: true) }
+    model.douban.rating = "5"
+    let new = Task { await model.douban.load(model.client!, page: 2) }
     let newRequest = await requests.next()
+    let query = URLComponents(url: newRequest.request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(query.contains(URLQueryItem(name: "page", value: "1")))
+    #expect(query.contains(URLQueryItem(name: "rating", value: "5")))
     newRequest.respond(["items": [["id": "2", "type": "Unknown", "title": "新结果"]], "total": 1, "page": 1, "pages": 1])
     await new.value
     oldRequest.respond(["error": "过时的错误"], status: 500)

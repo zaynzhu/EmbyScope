@@ -29,6 +29,26 @@ function fixture(t, pages = []) {
   return { directory, store, service, calls }
 }
 
+test('豆瓣按片名别名、类型与个人星级组合筛选，再对结果分页', t => {
+  const { store, service } = fixture(t)
+  const insert = store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)')
+  for (let index = 1; index <= 25; index++) {
+    const id = String(index)
+    insert.run(id, 'Series', JSON.stringify({ id, type: 'Series', title: '小城来信', altTitle: 'Letters', rating: 5, date: '2026-10-11' }))
+  }
+  insert.run('26', 'Movie', JSON.stringify({ id: '26', type: 'Movie', title: 'Letters', rating: 5 }))
+  insert.run('27', 'Series', JSON.stringify({ id: '27', type: 'Series', title: 'Letters', rating: 4 }))
+  insert.run('28', 'Unknown', JSON.stringify({ id: '28', type: 'Unknown', title: 'Letters', personalRating: 5 }))
+  const filters = new URLSearchParams({ q: ' LETTERS ', type: 'Series', rating: '5', page: '2' })
+  const result = service.list(filters)
+  assert.equal(result.total, 25)
+  assert.equal(result.pages, 2)
+  assert.equal(result.items.length, 1)
+  assert.equal(result.items[0].rating, 5)
+  assert.deepEqual(service.list(new URLSearchParams({ rating: 'unrated' })).items.map(item => item.id), ['28'])
+  assert.throws(() => service.list(new URLSearchParams({ rating: '6' })), { status: 400 })
+})
+
 test('豆瓣严格解析整页、实体解码，拒绝验证页和部分坏条目', () => {
   assert.equal(parseDoubanPage(html(item('1')))[0].comment, '短评 & 好')
   assert.equal(parseDoubanPage(html(item('1')))[0].type, 'Unknown')

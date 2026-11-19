@@ -8,6 +8,8 @@ final class DoubanModel {
   var status: DoubanStatus?
   var query = ""
   var type = ""
+  var rating = ""
+  var filters: [String: String] { ["q": query, "type": type, "rating": rating] }
   var loading = false
   var retryPage = 1
   var saving = false
@@ -16,39 +18,39 @@ final class DoubanModel {
   private(set) var listRevision = 0
   private var generation = 0
   private var statusGeneration = 0
-  private var loadedQuery: String?
-  private var loadedType: String?
+  private var loadedFilters: [String: String]?
 
   func clear() {
     generation += 1
     statusGeneration += 1
     result = nil; status = nil; error = nil; statusError = nil
-    query = ""; type = ""; loading = false
+    query = ""; type = ""; rating = ""; loading = false
     retryPage = 1
-    loadedQuery = nil; loadedType = nil
+    loadedFilters = nil
     listRevision += 1
   }
   func refreshList(_ client: APIClient) async {
-    let filtersChanged = loadedQuery != query || loadedType != type
     let page = loading ? retryPage : result?.page ?? 1
-    await load(client, page: filtersChanged ? 1 : page, clearResults: filtersChanged)
+    await load(client, page: page)
   }
-  func load(_ client: APIClient, page: Int = 1, clearResults: Bool = false) async {
+  func load(_ client: APIClient, page: Int = 1) async {
     generation += 1
     let request = generation
-    let requestedQuery = query
-    let requestedType = type
-    retryPage = page
-    if clearResults { result = nil }
+    let requestedFilters = filters
+    let filtersChanged = loadedFilters != requestedFilters
+    retryPage = filtersChanged ? 1 : page
+    if filtersChanged { result = nil; error = nil }
     loading = true
     defer { if request == generation { loading = false } }
     do {
-      let next: DoubanList = try await client.get("api/douban/items", query: ["q": requestedQuery, "type": requestedType, "page": String(page)])
-      guard !Task.isCancelled, request == generation, query == requestedQuery, type == requestedType else { return }
+      var parameters = requestedFilters
+      parameters["page"] = String(retryPage)
+      let next: DoubanList = try await client.get("api/douban/items", query: parameters)
+      guard !Task.isCancelled, request == generation, filters == requestedFilters else { return }
       result = next; error = nil
-      loadedQuery = requestedQuery; loadedType = requestedType
+      loadedFilters = requestedFilters
     } catch {
-      guard !Task.isCancelled, request == generation, query == requestedQuery, type == requestedType else { return }
+      guard !Task.isCancelled, request == generation, filters == requestedFilters else { return }
       self.error = error.localizedDescription
     }
   }
