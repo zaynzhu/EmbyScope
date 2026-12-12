@@ -77,3 +77,17 @@ test('年度最爱封顶十部，历史回顾支持翻页，空年份不借用�
   assert.equal((await request('/api/viewing/yearly?year=2022')).data.favorites.length, 10)
   assert.equal((await request('/api/viewing/yearly?year=2020')).data.douban.total, 0)
 })
+
+test('片单海报导出只读本机图片，缺图时不下载或访问镜像', async t => {
+  const { app, request } = await fixture(t)
+  insert(app.store, [{ id: '123', posterUrl: 'https://img1.doubanio.com/example.jpg' }])
+  let calls = 0
+  app.douban.fetchImpl = async () => { calls++; return new Response(null, { status: 403 }) }
+  const missing = await request('/api/douban/items/123/poster?cached=true')
+  assert.equal(calls, 0)
+  assert.equal(missing.status, 404)
+  app.store.db.prepare('INSERT INTO douban_images VALUES(?,?,?,?)').run('123', 'local', 'image/jpeg', Buffer.from('fixture'))
+  const saved = await app.douban.poster('123', { cachedOnly: true })
+  assert.equal(Buffer.from(saved.buffer).toString(), 'fixture')
+  assert.equal(calls, 0)
+})

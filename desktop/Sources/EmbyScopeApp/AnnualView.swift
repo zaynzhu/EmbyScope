@@ -7,6 +7,7 @@ struct AnnualView: View {
   @State private var result: AnnualReport?
   @State private var error: String?
   @State private var years: [String] = []
+  @State private var sharing: AnnualReport?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -18,6 +19,7 @@ struct AnnualView: View {
           ForEach(years, id: \.self) { Text($0).tag($0) }
         }.frame(width: 146)
         Button("刷新报告") { app.reportRevision += 1 }
+        Button("分享长图", systemImage: "square.and.arrow.up") { sharing = result }.disabled(result?.isEmpty != false)
       }
       if let error { Text(error).foregroundStyle(Theme.accent) }
       if let report = result {
@@ -42,6 +44,7 @@ struct AnnualView: View {
       } else if error == nil { ProgressView("正在整理本地记录…").frame(maxWidth: .infinity, maxHeight: .infinity) }
       Spacer(minLength: 0)
     }.padding(28)
+      .sheet(item: $sharing) { report in ArtworkPreview(artwork: .annual(report)) }
       .task(id: [year, String(app.reportRevision)]) {
         guard let client = app.client else { return }
         result = nil; error = nil

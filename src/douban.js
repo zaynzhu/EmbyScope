@@ -220,10 +220,10 @@ export class DoubanService {
     }
     return new Set(seen.keys())
   }
-  async poster(id) {
+  async poster(id, { cachedOnly = false } = {}) {
     const cached = this.store.db.prepare('SELECT mime,data AS buffer FROM douban_images WHERE id=?').get(id)
     if (cached) return cached
-    if (this.offline() || this.stopping) throw new RemoteError('没有本地海报', 404)
+    if (cachedOnly || this.offline() || this.stopping) throw new RemoteError('没有本地海报', 404)
     const mirror = this.store.db.prepare('SELECT objectKey FROM douban_poster_mirrors WHERE id=?').get(id)
     const row = this.store.db.prepare('SELECT data FROM douban_items WHERE id=?').get(id)
     const url = row && JSON.parse(row.data).posterUrl

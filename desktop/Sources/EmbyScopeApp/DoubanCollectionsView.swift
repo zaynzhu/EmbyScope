@@ -6,6 +6,7 @@ struct DoubanCollectionsView: View {
   @State private var collections: [DoubanCollection]?
   @State private var selectedID: String?
   @State private var draft: DoubanCollectionDraft?
+  @State private var sharing: DoubanCollection?
   @State private var loading = false
   @State private var deleting = false
   @State private var confirmDelete = false
@@ -40,6 +41,7 @@ struct DoubanCollectionsView: View {
     }
     .padding(28)
     .task(id: app.douban.collectionRevision) { await load() }
+    .sheet(item: $sharing) { collection in ArtworkPreview(artwork: .collection(collection)) }
     .sheet(item: $draft) { draft in
       DoubanCollectionEditor(draft: draft) { saved in
         if let index = collections?.firstIndex(where: { $0.id == saved.id }) { collections?[index] = saved }
@@ -85,6 +87,8 @@ struct DoubanCollectionsView: View {
       HStack {
         Text(collection.title).font(.title2.weight(.semibold)).lineLimit(2)
         Spacer()
+        Button("分享海报", systemImage: "square.and.arrow.up") { sharing = collection }
+          .disabled(collection.items.isEmpty).help("按当前顺序分享前 10 部作品")
         Button("编辑片单") { draft = DoubanCollectionDraft(collection) }
         Button { confirmDelete = true } label: { Image(systemName: "trash") }
           .help("删除片单").accessibilityLabel("删除片单")

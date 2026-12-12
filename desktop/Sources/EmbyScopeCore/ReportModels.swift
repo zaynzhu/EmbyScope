@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AnnualReport: Decodable {
+public struct AnnualReport: Decodable, Identifiable {
   public struct Totals: Decodable {
     public let total: Int
     public let movies: Int
@@ -24,6 +24,7 @@ public struct AnnualReport: Decodable {
     public let douban: Int
   }
   public let year: String
+  public var id: String { year }
   public let years: [String]
   public let timeZone: String
   public let trakt: Totals

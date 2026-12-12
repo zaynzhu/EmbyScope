@@ -308,7 +308,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
       if (path === '/api/douban/posters/settings' && method === 'PUT') { douban.s3.configure(await readBody(request)); return send(response, 200, douban.status()) }
       const doubanPoster = path.match(/^\/api\/douban\/items\/(\d{1,20})\/poster$/)
       if (doubanPoster && method === 'GET') {
-        const image = await douban.poster(doubanPoster[1])
+        const image = await douban.poster(doubanPoster[1], { cachedOnly: url.searchParams.get('cached') === 'true' })
         response.writeHead(200, { 'Content-Type': image.mime })
         return response.end(image.buffer)
       }
