@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { RemoteError } from './emby.js'
-import { librarySnapshot, matchLibrary } from './viewing.js'
+import { matchLibrary } from './viewing.js'
 
 const text = (value, max) => typeof value === 'string' && value.length <= max
 
@@ -56,7 +56,7 @@ export class WatchlistService {
     this.store.db.prepare('DELETE FROM viewing_watchlist WHERE id=?').run(id)
     return { ok: true }
   }
-  list(params, { all = false, project = value => value } = {}) {
+  list(params, { all = false, project = value => value, snapshot = this.viewing.snapshot() } = {}) {
     const q = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
     const rows = project(this.store.db.prepare('SELECT * FROM viewing_watchlist ORDER BY pinned DESC,createdAt DESC,id').all()
       .map(row => ({ id: row.id, work: JSON.parse(row.data), note: row.note, pinned: !!row.pinned, createdAt: row.createdAt })))
@@ -64,14 +64,16 @@ export class WatchlistService {
     const pageSize = all ? Math.max(1, rows.length) : 12
     const pages = Math.max(1, Math.ceil(rows.length / pageSize))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))
-    const snapshot = librarySnapshot(this.viewing.service)
-    const traktWorks = new Map(this.viewing.works().map(work => [work.key, work]))
+    const traktWorks = new Set(snapshot.works.map(work => work.key))
     const items = rows.slice((page - 1) * pageSize, page * pageSize).map(item => {
       const origin = item.work.origin
       let available = false
       if (origin.kind === 'trakt') available = traktWorks.has(origin.key)
       if (origin.kind === 'douban') available = !!this.store.db.prepare('SELECT 1 FROM douban_items WHERE id=?').get(origin.key)
-      if (origin.kind === 'library') available = this.store.server(origin.serverId)?.revision === origin.revision && snapshot.items.some(media => media.serverId === origin.serverId && media.id === origin.itemId)
+      if (origin.kind === 'library') {
+        snapshot.byKey ??= new Map(snapshot.items.map(media => [media.key, media]))
+        available = this.store.server(origin.serverId)?.revision === origin.revision && snapshot.byKey.has(`${origin.serverId}:${origin.itemId}`)
+      }
       return { ...item, sourceAvailable: available, library: matchLibrary(item.work, snapshot) }
     })
     return { items, total: rows.length, page, pages }

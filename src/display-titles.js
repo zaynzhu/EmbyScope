@@ -1,9 +1,10 @@
 import { workComponents } from './identity.js'
 
 // 每次展示读取当前名称缓存，不改源标题，也不影响资源比较所用的原始元数据。
-export function titleProjection(viewing) {
-  const catalog = viewing.service.collect(viewing.service.selected('all'), 'catalog').filter(item => ['Movie', 'Series'].includes(item.type))
-  const works = viewing.works().map(work => ({ ...work, translated: /\p{Script=Han}/u.test(work.title) }))
+export function titleProjection(viewing, snapshot) {
+  const works = (snapshot?.works ?? viewing.works()).map(work => ({ ...work, translated: /\p{Script=Han}/u.test(work.title) }))
+  if (!works.some(work => work.translated)) return value => value
+  const catalog = snapshot?.items ?? viewing.service.collect(viewing.service.selected('all'), 'catalog').filter(item => ['Movie', 'Series'].includes(item.type))
   const groups = new Map()
   for (const items of workComponents([...catalog, ...works])) {
     const ids = new Map()

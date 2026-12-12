@@ -1,6 +1,6 @@
 import { RemoteError } from './emby.js'
 import { episodeEvidence } from './episode-audit.js'
-import { librarySnapshot, matchLibrary } from './viewing.js'
+import { matchLibrary } from './viewing.js'
 
 const validPosition = item => Number.isInteger(item?.season) && item.season > 0 && Number.isInteger(item?.episode) && item.episode > 0
 
@@ -48,8 +48,8 @@ export class TrackingService {
     this.store.db.prepare('INSERT OR REPLACE INTO viewing_tracking VALUES(?,?,?,?)').run(account, key, Number(following), JSON.stringify(snapshot))
     return this.state(key, work)
   }
-  list(params, { all = false } = {}) {
-    const works = this.viewing.works().filter(work => work.type === 'Series')
+  list(params, { all = false, snapshot = this.viewing.snapshot() } = {}) {
+    const works = snapshot.works.filter(work => work.type === 'Series')
     const saved = new Map(this.rows().map(row => [row.key, row]))
     const selected = works.filter(work => saved.has(work.key) ? saved.get(work.key).following : work.records.some(item => item.collection === 'playback'))
     for (const row of saved.values()) if (row.following && !works.some(work => work.key === row.key)) selected.push({ ...JSON.parse(row.data), records: [], unavailable: true })
@@ -60,7 +60,6 @@ export class TrackingService {
     const pageSize = all ? Math.max(1, total) : 12
     const pages = Math.max(1, Math.ceil(total / pageSize))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))
-    const snapshot = librarySnapshot(this.viewing.service)
     const items = filtered.slice((page - 1) * pageSize, page * pageSize).map(({ records, ...work }) => {
       const watched = records.filter(item => item.collection !== 'playback').sort((a, b) => (b.watchedAt || '').localeCompare(a.watchedAt || ''))[0] || null
       const playback = records.filter(item => item.collection === 'playback').sort((a, b) => (b.pausedAt || '').localeCompare(a.pausedAt || ''))[0] || null
@@ -70,7 +69,7 @@ export class TrackingService {
       const target = nextEpisode(watched, playback, metadataFresh ? metadata.seasons || [] : [])
       const library = matchLibrary(work, snapshot)
       const sources = library.sources.map(source => {
-        const evidence = episodeEvidence(this.viewing.service, source.item)
+        const evidence = episodeEvidence(this.viewing.service, source.item, snapshot)
         const season = evidence.seasons.find(season => season.number === target?.season)
         const present = !!target && evidence.eligible && !!season?.present.some(range => range.start <= target.episode && range.end >= target.episode)
         return { item: source.item, updatedAt: evidence.updatedAt, reasons: evidence.reasons, running: evidence.running,

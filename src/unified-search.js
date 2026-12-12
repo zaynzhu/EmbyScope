@@ -1,5 +1,4 @@
 import { workComponents } from './identity.js'
-import { librarySnapshot } from './viewing.js'
 
 const paginate = (items, value) => {
   const pages = Math.max(1, Math.ceil(items.length / 6))
@@ -7,10 +6,9 @@ const paginate = (items, value) => {
   return { items: items.slice((page - 1) * 6, page * 6), total: items.length, page, pages }
 }
 
-export function unifiedSearch(viewing, params) {
+export function unifiedSearch(viewing, params, snapshot = viewing.snapshot()) {
   const query = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
-  const snapshot = librarySnapshot(viewing.service)
-  const works = viewing.works()
+  const works = snapshot.works
   const matches = item => !!query && `${item.title} ${item.originalTitle || ''} ${item.altTitle || ''}`.toLocaleLowerCase().includes(query)
   const libraryKeys = new Set(snapshot.items.filter(matches).map(item => item.key))
   const traktKeys = new Set(works.filter(matches).map(item => item.key))

@@ -1,6 +1,7 @@
 import { groupWorks } from './identity.js'
 import { scopeEvidence } from './comparison.js'
 import { RemoteError } from './emby.js'
+import { librarySnapshot } from './viewing.js'
 
 const validNumber = value => Number.isInteger(value) && value >= 0 && value <= 10000
 const countRanges = ranges => ranges.reduce((total, range) => total + range.end - range.start + 1, 0)
@@ -91,20 +92,34 @@ export function compareEpisodeSources(sources) {
 }
 
 // 追剧与缺集页使用同一证据门槛，不能把旧编号格式或失败快照当作准确收录。
-export function episodeEvidence(service, item) {
+export function episodeEvidence(service, item, snapshot = librarySnapshot(service)) {
+  snapshot.evidence ??= new Map()
+  if (snapshot.evidence.has(item.key)) return snapshot.evidence.get(item.key)
   const row = service.store.server(item.serverId)
-  const catalog = service.store.cache(row.id, 'catalog')
+  const catalog = snapshot.catalogs.get(row.id)
   const direct = service.store.cache(row.id, `episodes:${item.id}`)
-  const useDirect = direct && (direct.error || service.seasonMode(row.id) || !catalog?.data || direct.updatedAt >= catalog.updatedAt)
-  const cache = useDirect ? direct : service.seasonMode(row.id) ? null : catalog
-  const episodes = useDirect ? direct.data || [] : (catalog?.data || []).filter(child => child.type === 'Episode' && child.seriesId === item.id)
+  const compatible = service.seasonMode(row.id)
+  const useDirect = direct && (direct.error || compatible || !catalog?.data || direct.updatedAt >= catalog.updatedAt)
+  const cache = useDirect ? direct : compatible ? null : catalog
+  if (!useDirect && !snapshot.episodes) {
+    snapshot.episodes = new Map()
+    for (const [serverId, data] of snapshot.catalogs) for (const child of data?.data || []) {
+      if (child.type !== 'Episode' || !child.seriesId) continue
+      const key = `${serverId}:${child.seriesId}`
+      if (!snapshot.episodes.has(key)) snapshot.episodes.set(key, [])
+      snapshot.episodes.get(key).push(child)
+    }
+  }
+  const episodes = useDirect ? direct.data || [] : snapshot.episodes.get(item.key) || []
   const age = (useDirect ? service.cacheMinutes / 60 : row.fullHours || 24) * 3600000
-  return { ...auditSource(item, episodes, {
-    available: Array.isArray(cache?.data) && !(!useDirect && service.catalogWarning(catalog)),
+  const facts = { ...auditSource(item, episodes, {
+    available: Array.isArray(cache?.data) && (useDirect || !snapshot.servers.find(server => server.id === row.id).datasets.catalog.warning),
     updatedAt: cache?.updatedAt || null, error: cache?.error || null,
     stale: !!cache?.updatedAt && (Date.now() - Date.parse(cache.updatedAt) > age || !useDirect && ['offline', 'denied', 'error'].includes(row.status)),
     running: service.detailJobs.has(`${row.id}:${row.revision}:${item.id}`)
-  }), kind: useDirect || service.seasonMode(row.id) ? `episodes:${item.id}` : 'catalog', expiresAt: Date.parse(cache?.updatedAt) + age }
+  }), kind: useDirect || compatible ? `episodes:${item.id}` : 'catalog', expiresAt: Date.parse(cache?.updatedAt) + age }
+  snapshot.evidence.set(item.key, facts)
+  return facts
 }
 
 export function episodeAudit(service, params) {

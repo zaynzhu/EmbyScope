@@ -11,7 +11,7 @@ export function librarySnapshot(service) {
   const servers = rows.map(row => service.publicServer(row, catalogs.get(row.id)))
   return {
     items: service.collect(rows, 'catalog', catalogs).filter(item => ['Movie', 'Series'].includes(item.type)),
-    servers,
+    servers, catalogs,
     complete: servers.length > 0 && servers.every(row => {
       const cache = row.datasets.catalog
       return cache.available && !cache.error && !cache.warning && !cache.stale
@@ -19,17 +19,35 @@ export function librarySnapshot(service) {
   }
 }
 
+// 每次读取的快照独立建索引。查询作品可以关联多个组件，但不能改变下一条查询的关联范围。
+function relatedItems(work, snapshot) {
+  const ids = Object.entries(work.providerIds)
+  if (!ids.length) return []
+  if (!snapshot.byProvider) {
+    snapshot.byProvider = new Map()
+    for (const group of workComponents(snapshot.items)) {
+      for (const item of group) for (const [provider, id] of Object.entries(item.providerIds)) {
+        snapshot.byProvider.set(`${item.type}:${provider}:${id}`, group)
+      }
+    }
+  }
+  const groups = new Set(ids.map(([provider, id]) => snapshot.byProvider.get(`${work.type}:${provider}:${id}`)).filter(Boolean))
+  if (groups.size <= 1) return [...groups][0] || []
+  const matches = new Set([...groups].flat())
+  return snapshot.items.filter(item => matches.has(item))
+}
+
 // 共享编号形成的整个组件都必须无冲突；不按名称猜测，也不跨电影／整剧层级关联。
 export function matchLibrary(work, snapshot) {
-  const marker = { ...work, providerIds: work.providerIds || {}, viewingSubject: true }
-  const group = workComponents([...snapshot.items, marker]).find(items => items.includes(marker))
+  const marker = { ...work, providerIds: work.providerIds || {} }
+  const group = relatedItems(marker, snapshot)
   const ids = new Map()
-  for (const item of group) for (const [provider, value] of Object.entries(item.providerIds)) {
+  for (const item of [...group, marker]) for (const [provider, value] of Object.entries(item.providerIds)) {
     if (!ids.has(provider)) ids.set(provider, new Set())
     ids.get(provider).add(value)
   }
   const conflict = work.identityConflict || [...ids.values()].some(values => values.size > 1)
-  const sources = group.filter(item => item !== marker).map(item => ({
+  const sources = group.map(item => ({
     item, cache: snapshot.servers.find(row => row.id === item.serverId).datasets.catalog
   }))
   return {
@@ -47,6 +65,9 @@ export class ViewingService {
     this.service = service
     this.trakt = trakt
     this.store = service.store
+  }
+  snapshot() {
+    return { ...librarySnapshot(this.service), works: this.works() }
   }
   works() {
     const records = this.store.db.prepare('SELECT kind,data,updatedAt FROM trakt_cache').all()

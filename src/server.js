@@ -67,6 +67,12 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   trakt.onSnapshot = () => arrivals.observe()
   arrivals.observe()
   const display = value => titleProjection(viewing)(value)
+  const viewingPages = new Map([
+    ['/api/viewing/today', (_, snapshot) => todaySnapshot(viewing, tracking, watchlist, snapshot)],
+    ['/api/viewing/tracking', (params, snapshot) => tracking.list(params, { snapshot })],
+    ['/api/viewing/search', (params, snapshot) => unifiedSearch(viewing, params, snapshot)],
+    ['/api/viewing/watchlist', (params, snapshot, project) => watchlist.list(params, { snapshot, project })]
+  ])
   const appSettings = () => ({ ...service.settings(), canExitOffline: service.offline && typeof onExitOffline === 'function' })
   const failures = new Map()
   const cookie = (token, maxAge) => `embyscope=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureCookie ? '; Secure' : ''}`
@@ -195,12 +201,17 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         return send(response, 200, appSettings())
       }
       if (path === '/api/viewing/monthly' && method === 'GET') return send(response, 200, display(monthlyReview(viewing, url.searchParams)))
-      if (path === '/api/viewing/arrivals' && method === 'GET') return send(response, 200, display(arrivals.list(url.searchParams)))
+      if (path === '/api/viewing/arrivals' && method === 'GET') {
+        const list = arrivals.list(url.searchParams)
+        return send(response, 200, list.total ? display(list) : list)
+      }
       const arrivalItem = path.match(/^\/api\/viewing\/arrivals\/([a-f0-9-]{36})$/)
       if (arrivalItem && method === 'PUT') return send(response, 200, arrivals.markRead(arrivalItem[1]))
-      if (path === '/api/viewing/today' && method === 'GET') return send(response, 200, display(todaySnapshot(viewing, tracking, watchlist)))
-      if (path === '/api/viewing/tracking' && method === 'GET') return send(response, 200, display(tracking.list(url.searchParams)))
-      if (path === '/api/viewing/search' && method === 'GET') return send(response, 200, display(unifiedSearch(viewing, url.searchParams)))
+      if (method === 'GET' && viewingPages.has(path)) {
+        const snapshot = viewing.snapshot()
+        const project = titleProjection(viewing, snapshot)
+        return send(response, 200, project(viewingPages.get(path)(url.searchParams, snapshot, project)))
+      }
       if (path === '/api/viewing/library-item' && method === 'GET') {
         const item = service.findItem(url.searchParams.get('serverId'), url.searchParams.get('itemId'))
         const row = store.server(item.serverId)
@@ -211,7 +222,6 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         if (!row) throw new RemoteError('豆瓣记录已不存在', 404)
         return send(response, 200, JSON.parse(row.data))
       }
-      if (path === '/api/viewing/watchlist' && method === 'GET') return send(response, 200, display(watchlist.list(url.searchParams, { project: display })))
       if (path === '/api/viewing/watchlist' && method === 'POST') {
         const result = watchlist.add(await readBody(request))
         arrivals.observe()
@@ -247,7 +257,6 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
           try { await trakt.posters.metadata(traktDetail[1], traktDetail[2], true) }
           catch (error) { metadataError = error instanceof RemoteError ? error.message : '作品资料暂不可用，保留已有信息' }
         }
-        arrivals.observe()
         return send(response, 200, display({ ...viewing.detail(key, url.searchParams), tracking: tracking.state(key), metadataError }))
       }
       const traktTitle = path.match(/^\/api\/trakt\/titles\/(movies|shows)\/([1-9]\d{0,19})$/)

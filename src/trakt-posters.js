@@ -102,6 +102,8 @@ export class TraktPosters {
       .run(`${kind}/${mediaId}`, result.localizedTitle, result.posterUrl, service.now())
     service.store.db.prepare('INSERT OR REPLACE INTO trakt_details VALUES(?,?)')
       .run(`${kind}/${mediaId}`, JSON.stringify({ ...result, tmdbId: tmdbId || null, checkedAt: new Date(service.now()).toISOString() }))
+    // 资料补全可能首次确定追剧目标，提示页只读，不再依赖用户打开页面建立基线。
+    if (kind === 'shows') service.onSnapshot?.()
     return result
   }
   async get(kind, mediaId) {

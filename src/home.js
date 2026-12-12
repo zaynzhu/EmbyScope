@@ -1,12 +1,12 @@
 // 只呈现账号返回的最后播放时间，不将继续观看、入库时间推断为观看历史。
-export function homeSnapshot(store, rows, now = Date.now()) {
+export function homeSnapshot(store, rows, now = Date.now(), catalogs) {
   const recent = []
   const resume = []
   const sources = []
   for (const row of rows) {
     const records = new Map()
     for (const kind of ['catalog', 'latest', 'resume']) {
-      const cache = store.cache(row.id, kind)
+      const cache = kind === 'catalog' && catalogs ? catalogs.get(row.id) : store.cache(row.id, kind)
       sources.push({ serverId: row.id, serverName: row.name, kind, updatedAt: cache?.updatedAt || null,
         error: cache?.error || row.error || null, available: Array.isArray(cache?.data),
         stale: !!cache?.data && (!!cache.error || !['online', 'partial'].includes(row.status) || now - Date.parse(cache.updatedAt) > (kind === 'catalog' ? (row.fullHours || 24) * 3600000 : row.lightMinutes * 60000)) })

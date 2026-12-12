@@ -688,3 +688,44 @@ test('长时间离线后补跑、过期后手动校准、失败后恢复均不�
     assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
   }
 })
+
+test('同一次首页计算只解析一次每服片库，提示翻页不重写基线，下次请求立即采用新快照', async t => {
+  const { app, request } = await fixture(t)
+  const series = media('a', 'show', 'Series', { Tmdb: '22' })
+  const film = media('a', 'film', 'Movie', { Tmdb: '11' })
+  const third = normalizeItem({ Id: 'e3', Type: 'Episode', SeriesId: 'show', ParentIndexNumber: 1, IndexNumber: 3 }, 'a')
+  app.store.saveCache('a', 'catalog', [film, series, third])
+  app.store.db.prepare('INSERT INTO trakt_details VALUES(?,?)').run('shows/2', JSON.stringify({ seasons: [{ number: 1, episodes: 8 }], checkedAt: new Date().toISOString() }))
+  await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  const cache = t.mock.method(app.store, 'cache')
+  const today = (await request('/api/viewing/today')).data
+  assert.equal(today.watchlistTotal, 1)
+  assert.equal(today.nextTotal, 1)
+  assert.deepEqual(cache.mock.calls.filter(call => call.arguments[1] === 'catalog').map(call => call.arguments[0]), ['a', 'b'])
+  const changes = () => app.store.db.prepare('SELECT total_changes() AS n').get().n
+  const before = changes()
+  await request('/api/viewing/arrivals')
+  await request('/api/viewing/arrivals?page=2')
+  assert.equal(changes(), before)
+  app.store.saveCache('a', 'catalog', [series])
+  const updated = (await request('/api/viewing/today')).data
+  assert.equal(updated.watchlistTotal, 0)
+  assert.equal(updated.nextTotal, 0)
+})
+
+test('按快照索引匹配保留跨组件桥接、来源顺序及间接冲突，不串其他待看作品', async t => {
+  const { app, request } = await fixture(t)
+  const a = media('a', 'i', 'Movie', { Imdb: 'tt11' })
+  const b = media('b', 't', 'Movie', { Tmdb: '11' })
+  app.store.saveCache('a', 'catalog', [a])
+  app.store.saveCache('b', 'catalog', [b])
+  const key = (await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })).data.id
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'library', serverId: 'a', itemId: 'i' } })
+  const list = async () => (await request('/api/viewing/watchlist')).data.items
+  const items = await list()
+  assert.deepEqual(items.find(item => item.id === key).library.sources.map(source => source.item.key), ['a:i', 'b:t'])
+  assert.deepEqual(items.find(item => item.id !== key).library.sources.map(source => source.item.key), ['a:i'])
+  app.store.saveCache('b', 'catalog', [b, media('b', 'other', 'Movie', { Tmdb: '12', Imdb: 'tt11' })])
+  assert.equal((await list()).find(item => item.id === key).library.state, 'conflict')
+})
