@@ -8,6 +8,7 @@ struct SettingsView: View {
   @State private var deleting: Server?
   @State private var confirmFull = false
   @State private var showHistory = false
+  @State private var showCache = false
   @State private var confirmOnline = false
   @State private var proxyTarget: Server?
   @State private var showPasswordSetup = false
@@ -39,6 +40,7 @@ struct SettingsView: View {
             Button("完整校准当前范围…") { confirmFull = true }.disabled(app.demo || app.offline)
             Button("重新读取本地状态") { Task { await app.loadScope() } }
             Button("同步记录") { showHistory = true }
+            Button("本机缓存") { showCache = true }
           }
           Text("轻量更新读取媒体库、最近入库和继续观看；完整校准会分页读取片库。所有远端请求限速，同服务间隔至少两秒。").font(.caption).foregroundStyle(Theme.secondary)
         }.padding(22).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -94,6 +96,7 @@ struct SettingsView: View {
     }
     .sheet(isPresented: $showPasswordSetup) { PasswordLockEditor() }
     .sheet(isPresented: $showHistory) { SyncHistoryView() }
+    .sheet(isPresented: $showCache) { CacheManagementView() }
     .sheet(item: $proxyTarget) { ProxyEditor(server: $0) }
     .alert("退出离线预览？", isPresented: $confirmOnline) {
       Button("取消", role: .cancel) {}

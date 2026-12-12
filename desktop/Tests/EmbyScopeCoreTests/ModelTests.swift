@@ -3,6 +3,12 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func cacheSummarySeparatesProtectedAndRemovableRecords() throws {
+    let json = #"{"databaseBytes":8192,"reusableBytes":4096,"categories":[{"id":"douban","count":5,"removable":2,"bytes":1200,"busy":false},{"id":"marked","count":10,"removable":0,"bytes":3700,"busy":false}]}"#
+    let result = try JSONDecoder().decode(CacheSummary.self, from: Data(json.utf8))
+    #expect(result.categories[0].label == "可清理 2 条")
+    #expect(result.categories[1].label == "保留")
+  }
   @Test func watchlistPickDoesNotInventMissingMetadata() throws {
     let input = #"{"choice":{"id":"1","title":"想看的电影","type":"Movie","genres":[],"origin":{"kind":"manual"},"note":"","sourceAvailable":false},"count":1,"total":1,"genres":[]}"#
     let result = try JSONDecoder().decode(WatchlistPick.self, from: Data(input.utf8))

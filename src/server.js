@@ -23,6 +23,7 @@ import { monthlyReview } from './monthly.js'
 import { annualReport, anniversaries } from './reports.js'
 import { RatingService } from './ratings.js'
 import { pick } from './picker.js'
+import { CacheManagement } from './cache-management.js'
 import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
@@ -66,6 +67,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   const tracking = new TrackingService(viewing)
   const watchlist = new WatchlistService(viewing)
   const ratings = new RatingService(watchlist, douban, trakt)
+  const cache = new CacheManagement(service, douban, trakt)
   const arrivals = new ArrivalService(viewing, tracking, watchlist)
   service.onSnapshot = change => arrivals.observe(change)
   trakt.onSnapshot = () => arrivals.observe()
@@ -261,6 +263,9 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
       if (doubanCollection && method === 'PUT') return send(response, 200, doubanCollections.save(doubanCollection[1], await readBody(request)))
       if (doubanCollection && method === 'DELETE') return send(response, 200, doubanCollections.remove(doubanCollection[1], await readBody(request)))
       if (service.offline && method !== 'GET') throw new RemoteError('离线预览只读取本地缓存，请退出离线模式后修改配置或更新', 409)
+      if (path === '/api/cache' && method === 'GET') return send(response, 200, cache.status())
+      const cacheCategory = path.match(/^\/api\/cache\/([a-z]+)$/)
+      if (cacheCategory && method === 'DELETE') return send(response, 200, cache.clear(cacheCategory[1]))
       const rating = path.match(/^\/api\/viewing\/ratings\/(\d{1,20})$/)
       if (rating && method === 'GET') return send(response, 200, ratings.get(rating[1]))
       if (rating && method === 'POST') return send(response, 200, await ratings.refresh(rating[1], (await readBody(request)).source))
