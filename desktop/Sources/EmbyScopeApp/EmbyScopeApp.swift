@@ -75,7 +75,11 @@ private struct RootView: View {
       } else {
         header
         Rectangle().fill(Theme.line).frame(height: 1)
-        if app.offline {
+        if app.demo {
+          Label("隔离演示 · 仅使用虚构资料，不访问远端，退出后自动清除", systemImage: "film.stack")
+            .font(.caption).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 30).padding(.vertical, 10)
+        } else if app.offline {
           Label("离线预览 · 仅显示本机缓存，详情和海报也不会联网", systemImage: "wifi.slash")
             .font(.caption).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 30).padding(.vertical, 10)

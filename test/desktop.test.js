@@ -31,6 +31,16 @@ test('桌面内核连续20次启动退出，保持SQLite与密钥、模拟两服
       // 40 个作品中，编号冲突和缺编号各额外保留一条，合计 42 组。
       assert.equal(library.total, 42)
       assert.equal(library.items.length, 18)
+      if (cycle === 0 || cycle === 19) {
+        const get = async path => (await fetch(base + path, { headers })).json()
+        assert.equal((await get('/api/settings')).offline, true)
+        assert.ok((await get('/api/viewing/yearly')).douban.total > 0)
+        assert.ok((await get('/api/viewing/anniversaries')).total > 0)
+        assert.ok((await get('/api/viewing/pick')).count > 1)
+        assert.equal((await get('/api/douban/collections'))[0].items.length, 10)
+        assert.equal((await get('/api/viewing/arrivals')).total, 1)
+        assert.ok((await get('/api/library/changes')).total > 0)
+      }
       assert.equal((await fetch(base + '/api/library')).status, 403)
       child.stdin.end()
       assert.equal((await exited)[0], 0)

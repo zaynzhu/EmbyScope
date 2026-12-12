@@ -1,6 +1,9 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { normalizeItem } from '../../src/identity.js'
 import { RESOURCE_CACHE_VERSION } from '../../src/resources.js'
+import { randomUUID } from 'node:crypto'
+import { WatchlistService } from '../../src/watchlist.js'
+import { ViewingService } from '../../src/viewing.js'
 
 // 仅显式演示模式使用；所有来源与路径均虚构，不会连接真实服务器。
 export function seedDemo(store, artwork) {
@@ -40,4 +43,46 @@ export function seedDemo(store, artwork) {
       if (cover) store.db.prepare('INSERT INTO images VALUES(?,?,?,?,?,?)').run(id, item.id, 'demo-art', 'image/jpeg', Number(item.id) % 2 ? space : cover, now)
     }
   })
+}
+
+export function seedViewingDemo({ store, service, trakt }) {
+  const server = store.servers()[0]
+  const catalog = store.cache(server.id, 'catalog')
+  const items = catalog.data.slice(0, 10)
+  const now = Date.now()
+  const at = new Date(now).toISOString()
+  const local = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
+  const today = local.format(now)
+  const past = String(Number(today.slice(0, 4)) - 4) + today.slice(4)
+  const watchlist = new WatchlistService(new ViewingService(service, trakt))
+  const movies = []
+  const ids = []
+  for (const [index, item] of items.entries()) {
+    const id = String(900001 + index)
+    const image = store.db.prepare('SELECT data FROM images WHERE serverId=? AND itemId=?').get(server.id, item.id)
+    const date = index === 1 ? past : local.format(now - index * 20 * 86400000)
+    const data = { id, title: item.title, type: item.type, date, rating: 5 - index % 3, averageRating: 8.4 - index / 10,
+      comment: index === 1 ? '记得第一次看这部电影的夜晚。' : null }
+    store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run(id, item.type, JSON.stringify(data))
+    if (image) store.db.prepare('INSERT INTO douban_images VALUES(?,?,?,?)').run(id, 'demo', 'image/jpeg', image.data)
+    ids.push(id)
+    if (index < 6) watchlist.add({ origin: { kind: 'library', serverId: server.id, itemId: item.id } })
+    if (item.type !== 'Movie') continue
+    const key = 'movies/' + id
+    movies.push({ id: 'movie:' + id, type: 'movie', title: item.title, year: item.year, traktId: id, tmdbId: item.providerIds.tmdb,
+      watchedAt: new Date(now - index * 13 * 86400000).toISOString(), posterPath: 'api/trakt/posters/' + key })
+    if (image) store.db.prepare('INSERT INTO trakt_posters VALUES(?,?,?,?)').run(key, 'image/jpeg', image.data, now)
+  }
+  watchlist.add({ origin: { kind: 'manual' }, type: 'Movie', title: '潮汐之后' })
+  store.db.prepare('INSERT INTO douban_collections VALUES(?,?,?,1)').run(randomUUID(), '值得再看的十部佳作', JSON.stringify(ids))
+  const playback = movies.slice(0, 3).map((movie, i) => ({ ...movie, pausedAt: at, progress: 25 + i * 21 }))
+  for (const [kind, data] of Object.entries({ recent: movies.slice(0, 5), watched: movies, playback })) {
+    store.db.prepare('INSERT INTO trakt_cache VALUES(?,?,?)').run(kind, JSON.stringify(data), at)
+  }
+  const work = items[0]
+  const notice = { work: { title: work.title, type: work.type, providerIds: work.providerIds }, sources: [server.name], destination: { kind: 'watchlist' } }
+  store.db.prepare("INSERT INTO viewing_arrivals VALUES(?,'',?,?,NULL)").run(randomUUID(), JSON.stringify(notice), at)
+  service.changes.record(server.id, { ...catalog, data: catalog.data.slice(2) })
+  service.changes.record(server.id, catalog)
+  service.onSnapshot()
 }

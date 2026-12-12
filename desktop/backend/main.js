@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createApp } from '../../src/server.js'
 import { RemoteError } from '../../src/emby.js'
-import { seedDemo } from './demo.js'
+import { seedDemo, seedViewingDemo } from './demo.js'
 import { exitOfflinePreview } from './offline-mode.js'
 
 process.umask(0o077)
@@ -35,11 +35,14 @@ try {
   closeSync(fd)
 } catch { process.exit(1) }
 const demoClient = { request: async () => { throw new RemoteError('演示模式不访问外部服务', 403) }, login: async () => { throw new RemoteError('演示模式不连接服务器', 403) } }
-const offline = !!config.offline || existsSync(join(config.dataDir, 'offline-preview'))
+const offline = !!config.demo || !!config.offline || existsSync(join(config.dataDir, 'offline-preview'))
 const app = createApp({ dataDir: config.dataDir, desktopKey: config.key, scheduler: !config.demo, offline,
   onExitOffline: !config.demo && !config.offline ? store => exitOfflinePreview(store, config.dataDir) : undefined,
   client: config.demo ? demoClient : undefined, secureCookie: false })
-if (config.demo) seedDemo(app.store, config.artwork)
+if (config.demo && !app.store.servers().length) {
+  seedDemo(app.store, config.artwork)
+  seedViewingDemo(app)
+}
 let closing = false
 async function shutdown() {
   if (closing) return
