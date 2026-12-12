@@ -3,6 +3,14 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func libraryChangesUseLocalCalendarDayAcrossDaylightSaving() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    let day = try Date("2026-03-08T14:00:00Z", strategy: .iso8601)
+    let range = LibraryChanges.dayRange(day, calendar: calendar)
+    #expect(range["from"] == "2026-03-08T05:00:00Z")
+    #expect(range["until"] == "2026-03-09T04:00:00Z")
+  }
   @Test func linkedWatchlistShowsConfirmedIdentityWithoutReplacingUserTitle() throws {
     let input = #"{"origin":{"kind":"manual"},"title":"我的备注名","originalTitle":"我的备注名","type":"Movie","link":{"title":"片库片名","type":"Movie","providerIds":{"tmdb":"12","imdb":"tt03"}}}"#
     let work = try JSONDecoder().decode(WatchlistEntry.Work.self, from: Data(input.utf8))

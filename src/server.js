@@ -333,6 +333,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
       }
       if (path === '/api/overview' && method === 'GET') return send(response, 200, display(service.overview(url.searchParams.get('server'))))
       if (path === '/api/home' && method === 'GET') return send(response, 200, display({ ...homeSnapshot(store, service.selected(url.searchParams.get('server'))), playback: playbackSnapshot(store, service.selected(url.searchParams.get('server')), service.offline) }))
+      if (path === '/api/library/changes' && method === 'GET') return send(response, 200, service.changes.list(url.searchParams))
       if (path === '/api/library' && method === 'GET') return send(response, 200, service.library(url.searchParams, display))
       if (path === '/api/episode-audit' && method === 'GET') return send(response, 200, episodeAudit(service, url.searchParams))
       if (path === '/api/episode-audit/refresh' && method === 'POST') {

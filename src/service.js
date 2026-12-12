@@ -4,6 +4,7 @@ import { normalizeItem, groupWorks } from './identity.js'
 import { normalizeUrl, RemoteError } from './emby.js'
 import { comparisonGroups, matchesReview } from './comparison.js'
 import { SyncHistory } from './sync-history.js'
+import { LibraryChanges } from './library-changes.js'
 
 const originalTitles = items => items
 
@@ -23,6 +24,7 @@ export class Service {
     this.playbackObservers = new Map()
     this.stopping = false
     this.history = new SyncHistory(store)
+    this.changes = new LibraryChanges(store)
   }
   updateSettings(body) {
     if (typeof body.automaticUpdates !== 'boolean') throw new RemoteError('自动更新开关必须为布尔值', 400)
@@ -226,9 +228,11 @@ export class Service {
         }
       }
       if (this.current(row)) {
-        run.state = partial || full && this.catalogWarning(this.store.cache(row.id, 'catalog')) ? 'partial' : 'completed'
+        const catalog = full && !partial ? this.store.cache(row.id, 'catalog') : null
+        run.state = partial || this.catalogWarning(catalog) ? 'partial' : 'completed'
         run.message = run.state === 'partial' ? '部分数据无权限、不可用或范围不完整' : null
         this.store.db.prepare('UPDATE servers SET status=?,error=? WHERE id=?').run(partial ? 'partial' : 'online', partial ? '部分接口无权限或不可用' : null, row.id)
+        if (catalog && run.state === 'completed') this.changes.record(row.id, catalog)
         if (full) this.onSnapshot?.({ serverId: row.id, kind: 'catalog' })
         this.startSeasonSync(row)
       }

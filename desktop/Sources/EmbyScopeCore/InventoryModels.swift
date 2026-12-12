@@ -51,3 +51,32 @@ public struct SyncRun: Decodable, Identifiable {
     return seconds < 60 ? "\(seconds) 秒" : "\(seconds / 60) 分 \(seconds % 60) 秒"
   }
 }
+
+public struct LibraryChanges: Decodable {
+  public struct Change: Decodable, Identifiable {
+    public let id: Int
+    public let serverName: String
+    public let kind: String
+    public let title: String
+    public let previousTitle: String?
+    public let type: String
+    public let year: Int?
+    public let observedAt: String
+    public var label: String { ["added": "新增", "removed": "移除", "renamed": "改名"][kind] ?? kind }
+    public var observedLabel: String {
+      guard let date = try? Date(observedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return displayDate(observedAt) }
+      return date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN")))
+    }
+  }
+  public let items: [Change]
+  public let total: Int
+  public let page: Int
+  public let pages: Int
+  public let retained: Int
+  public let error: String?
+
+  public static func dayRange(_ date: Date, calendar: Calendar = .current) -> [String: String] {
+    guard let day = calendar.dateInterval(of: .day, for: date) else { return [:] }
+    return ["from": day.start.ISO8601Format(), "until": day.end.ISO8601Format()]
+  }
+}
