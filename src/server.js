@@ -222,6 +222,12 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         if (!row) throw new RemoteError('豆瓣记录已不存在', 404)
         return send(response, 200, JSON.parse(row.data))
       }
+      const workLink = path.match(/^\/api\/viewing\/links\/(manual|douban)\/([a-f0-9-]{1,36})$/)
+      if (workLink && ['GET', 'PUT', 'DELETE'].includes(method)) {
+        const result = watchlist.link(workLink[1], workLink[2], method, method === 'PUT' ? await readBody(request) : null)
+        if (method !== 'GET') arrivals.observe()
+        return send(response, 200, result)
+      }
       if (path === '/api/viewing/watchlist' && method === 'POST') {
         const result = watchlist.add(await readBody(request))
         arrivals.observe()

@@ -1,5 +1,15 @@
 import Foundation
 
+public struct WorkLink: Decodable {
+  public let title: String
+  public let type: String
+  public let year: Int?
+  public let providerIds: [String: String]
+  public var identity: String {
+    providerIds.sorted { $0.key < $1.key }.map { "\($0.key.uppercased()) \($0.value)" }.joined(separator: " · ")
+  }
+}
+
 public struct WatchlistEntry: Decodable, Identifiable {
   public struct Work: Decodable {
     public struct Origin: Decodable {
@@ -12,6 +22,7 @@ public struct WatchlistEntry: Decodable, Identifiable {
     public let originalTitle: String
     public let type: String
     public let year: Int?
+    public let link: WorkLink?
     public let origin: Origin
   }
   public let id: String

@@ -751,3 +751,58 @@ test('连续翻页复用同范围的作品排序，改名、切服与缓存写�
   assert.equal(page({}).total, 1)
   assert.equal(page({}).items[0].title, '乙')
 })
+
+test('手动待看明确选中 Trakt 身份后可从未收录变为入库，解除关联保留原名、备注和置顶', async t => {
+  const { app, request } = await fixture(t)
+  app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())
+  const entry = (await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'manual' }, title: '想看的那部', type: 'Movie' })).data
+  const link = '/api/viewing/links/manual/' + entry.id
+  await request('/api/viewing/watchlist/' + entry.id, 'PUT', { note: '周五', pinned: true })
+  const target = { kind: 'trakt', key: 'movies/1', type: 'Movie', providerIds: { tmdb: '11', imdb: 'tt11' } }
+  const first = async () => (await request('/api/viewing/watchlist')).data.items[0]
+  assert.equal((await first()).library.state, 'unknown')
+  assert.equal((await request(link, 'PUT', target)).status, 200)
+  assert.equal((await first()).library.state, 'notFound')
+  assert.equal((await first()).work.link.title, movie.title)
+  app.store.saveCache('b', 'catalog', [media('b', 'film', 'Movie', { Tmdb: '11' })])
+  app.service.onSnapshot({ serverId: 'b', kind: 'catalog' })
+  assert.equal((await first()).library.sources[0].item.id, 'film')
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+  assert.equal((await request(link, 'DELETE')).status, 200)
+  const item = await first()
+  assert.deepEqual([item.work.title, item.work.type, item.note, item.pinned, item.library.state], ['想看的那部', 'Movie', '周五', true, 'unknown'])
+  await request(link, 'PUT', target)
+  await request('/api/viewing/watchlist/' + entry.id, 'DELETE')
+  assert.equal((await request(link)).status, 404)
+  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM viewing_links').get().n, 0)
+})
+
+test('豆瓣身份关联仅接受当前片库的明确编号，拒绝同名、错类型、编号冲突和换服旧选择', async t => {
+  const { app, request } = await fixture(t)
+  app.store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('123', 'Unknown', JSON.stringify({ id: '123', title: '豆瓣记录', type: 'Unknown' }))
+  const item = media('a', 'x', 'Movie', { Tmdb: '11' })
+  app.store.saveCache('a', 'catalog', [item, media('a', 'y', 'Movie', {})])
+  const candidate = (await request('/api/viewing/search?q=中文作品')).data.library.items[0]
+  assert.equal(candidate.serverRevision, 1)
+  const link = '/api/viewing/links/douban/123'
+  const target = { kind: 'library', key: 'a:x', revision: 1, type: 'Movie', providerIds: { tmdb: '11' } }
+  for (const wrong of [{ key: 'a:y', providerIds: {} }, { type: 'Series' }, { revision: 2 }, { providerIds: { tmdb: '12' } }]) {
+    assert.equal((await request(link, 'PUT', { ...target, ...wrong })).status, 409)
+  }
+  app.store.saveCache('b', 'catalog', [media('b', 'conflict', 'Movie', { Tmdb: '11', Imdb: 'tt22' })])
+  app.store.saveCache('a', 'catalog', [media('a', 'x', 'Movie', { Tmdb: '11', Imdb: 'tt11' })])
+  assert.equal((await request(link, 'PUT', { ...target, providerIds: { tmdb: '11', imdb: 'tt11' } })).status, 409)
+  app.store.saveCache('b', 'catalog', [])
+  app.store.saveCache('a', 'catalog', [item])
+  app.service.offline = true
+  assert.equal((await request(link, 'PUT', target)).status, 200)
+  assert.equal((await request(link)).data.link.providerIds.tmdb, '11')
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'douban', key: '123' } })
+  const first = async () => (await request('/api/viewing/watchlist')).data.items[0]
+  assert.equal((await first()).library.state, 'matched')
+  assert.equal((await first()).work.type, 'Movie')
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  await request(link, 'DELETE')
+  assert.equal((await first()).work.type, 'Unknown')
+  assert.equal((await first()).library.state, 'unknown')
+})

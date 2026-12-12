@@ -24,6 +24,7 @@ struct WatchlistView: View {
   @Environment(AppModel.self) private var app
   @State private var adding = false
   @State private var editing: WatchlistEntry?
+  @State private var linking: WatchlistEntry?
   @State private var title = ""
   @State private var type = "Movie"
   var body: some View {
@@ -50,6 +51,14 @@ struct WatchlistView: View {
               }
               Text("\(entry.work.type == "Series" ? "剧集" : entry.work.type == "Movie" ? "电影" : "未分类") · \(entry.sourceLabel) · 加入于 \(displayDate(entry.createdAt))").font(.caption).foregroundStyle(Theme.secondary)
               if !entry.note.isEmpty { Text(entry.note).font(.callout).textSelection(.enabled) }
+              if ["manual", "douban"].contains(entry.work.origin.kind) {
+                HStack {
+                  Button(entry.work.link == nil ? "关联作品" : "管理关联", systemImage: "link") { linking = entry }
+                  if let link = entry.work.link {
+                    Text("\(link.title) · \(link.identity)").font(.caption).foregroundStyle(Theme.secondary).lineLimit(2)
+                  }
+                }
+              }
               if entry.sourceAvailable {
                 Button("打开来源记录") { openSource(entry) }
               } else if entry.work.origin.kind != "manual" { Text("来源记录已失效，片单与备注仍保留。").font(.caption).foregroundStyle(Theme.secondary) }
@@ -77,7 +86,7 @@ struct WatchlistView: View {
           Text("记一部想看的").font(.title2)
           TextField("片名", text: $title).textFieldStyle(.roundedBorder)
           Picker("类型", selection: $type) { Text("电影").tag("Movie"); Text("剧集").tag("Series") }.pickerStyle(.segmented)
-          Text("手动条目没有作品编号，暂不能自动判断片库收录。").font(.caption).foregroundStyle(Theme.secondary)
+          Text("加入后可关联片库或 Trakt 里的同一作品，确认编号后才能判断收录。").font(.caption).foregroundStyle(Theme.secondary)
           if let error = model.error { Text(error).font(.caption).foregroundStyle(Theme.accent) }
           HStack {
             Button("取消") { adding = false }
@@ -89,6 +98,10 @@ struct WatchlistView: View {
         }.padding(28).frame(width: 440)
       }
       .sheet(item: $editing) { entry in WatchlistEditor(entry: entry) }
+      .sheet(item: $linking) { entry in
+        WorkLinkEditor(title: entry.work.title, kind: entry.work.origin.kind, key: entry.work.origin.key ?? entry.id,
+                       type: entry.work.type, link: entry.work.link)
+      }
   }
   private func openSource(_ entry: WatchlistEntry) {
     let origin = entry.work.origin

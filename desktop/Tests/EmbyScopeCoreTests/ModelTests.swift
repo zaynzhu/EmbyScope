@@ -3,6 +3,12 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func linkedWatchlistShowsConfirmedIdentityWithoutReplacingUserTitle() throws {
+    let input = #"{"origin":{"kind":"manual"},"title":"我的备注名","originalTitle":"我的备注名","type":"Movie","link":{"title":"片库片名","type":"Movie","providerIds":{"tmdb":"12","imdb":"tt03"}}}"#
+    let work = try JSONDecoder().decode(WatchlistEntry.Work.self, from: Data(input.utf8))
+    #expect(work.title == "我的备注名")
+    #expect(work.link?.identity == "IMDB tt03 · TMDB 12")
+  }
   @Test func traktLocalizedTitlesPreserveOriginalAndEpisodePosition() throws {
     var fields: [String: Any] = ["id": "episode:1", "type": "episode", "title": "Pilot", "showTitle": "Original Show", "season": 1, "episode": 2]
     func item() throws -> TraktItem {

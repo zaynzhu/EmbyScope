@@ -3,6 +3,7 @@ import Foundation
 public struct Media: Codable, Identifiable, Hashable {
   public let id: String
   public let serverId: String
+  public let serverRevision: Int?
   public let title: String
   public let originalTitle: String?
   public let type: String?

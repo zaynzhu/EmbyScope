@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { RemoteError } from './emby.js'
 import { matchLibrary } from './viewing.js'
 
@@ -9,6 +10,37 @@ export class WatchlistService {
     this.viewing = viewing
     this.store = viewing.store
     this.store.db.exec('CREATE TABLE IF NOT EXISTS viewing_watchlist (id TEXT PRIMARY KEY, sourceKey TEXT UNIQUE NOT NULL, data TEXT NOT NULL, note TEXT NOT NULL, pinned INTEGER NOT NULL, createdAt TEXT NOT NULL)')
+    this.store.db.exec('CREATE TABLE IF NOT EXISTS viewing_links (key TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  }
+  // 豆瓣关联跟随条目，手动关联跟随待看记录。原始片名、类型和备注始终独立保留。
+  link(kind, id, method = 'GET', target) {
+    const row = kind === 'douban'
+      ? this.store.db.prepare('SELECT data FROM douban_items WHERE id=?').get(id)
+      : this.store.db.prepare("SELECT data FROM viewing_watchlist WHERE id=? AND json_extract(data,'$.origin.kind')='manual'").get(id)
+    if (!row) throw new RemoteError('原记录已不存在，请刷新后重试', 404)
+    const key = `${kind}:${id}`
+    if (method === 'GET') {
+      const saved = this.store.db.prepare('SELECT data FROM viewing_links WHERE key=?').get(key)
+      return { link: saved ? JSON.parse(saved.data) : null }
+    }
+    if (method === 'DELETE') {
+      this.store.db.prepare('DELETE FROM viewing_links WHERE key=?').run(key)
+      return { ok: true }
+    }
+    const origin = JSON.parse(row.data)
+    const snapshot = this.viewing.snapshot()
+    const candidate = target.kind === 'library' ? snapshot.items.find(item => item.key === target.key)
+      : target.kind === 'trakt' ? snapshot.works.find(work => work.key === target.key) : null
+    if (!candidate || candidate.type !== target.type || (origin.type !== 'Unknown' && origin.type !== candidate.type) ||
+        (target.kind === 'library' && this.store.server(candidate.serverId)?.revision !== target.revision) ||
+        !Object.keys(candidate.providerIds).length || !isDeepStrictEqual(candidate.providerIds, target.providerIds)) {
+      throw new RemoteError('作品类型或编号不符，或搜索结果已更新，请重新选择', 409)
+    }
+    if (matchLibrary(candidate, snapshot).state === 'conflict') throw new RemoteError('作品编号存在冲突，请核对后再关联', 409)
+    const { title, type, year, providerIds } = candidate
+    const link = { title, type, year, providerIds }
+    this.store.db.prepare('INSERT OR REPLACE INTO viewing_links VALUES(?,?)').run(key, JSON.stringify(link))
+    return { ok: true }
   }
   resolve(body) {
     const origin = body.origin
@@ -54,13 +86,21 @@ export class WatchlistService {
   }
   remove(id) {
     this.store.db.prepare('DELETE FROM viewing_watchlist WHERE id=?').run(id)
+    this.store.db.prepare('DELETE FROM viewing_links WHERE key=?').run(`manual:${id}`)
     return { ok: true }
   }
   list(params, { all = false, project = value => value, snapshot = this.viewing.snapshot() } = {}) {
     const q = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
-    const rows = project(this.store.db.prepare('SELECT * FROM viewing_watchlist ORDER BY pinned DESC,createdAt DESC,id').all()
-      .map(row => ({ id: row.id, work: JSON.parse(row.data), note: row.note, pinned: !!row.pinned, createdAt: row.createdAt })))
-      .filter(item => !q || `${item.work.title} ${item.work.originalTitle} ${item.note}`.toLocaleLowerCase().includes(q))
+    const rows = project(this.store.db.prepare(`SELECT w.*, l.data AS link FROM viewing_watchlist w
+      LEFT JOIN viewing_links l ON l.key=CASE WHEN w.sourceKey LIKE 'douban:%' THEN w.sourceKey ELSE 'manual:' || w.id END
+      ORDER BY pinned DESC,createdAt DESC,id`).all().map(row => {
+      const work = JSON.parse(row.data)
+      if (row.link) {
+        const link = JSON.parse(row.link)
+        Object.assign(work, { link, type: link.type, year: link.year, providerIds: link.providerIds })
+      }
+      return { id: row.id, work, note: row.note, pinned: !!row.pinned, createdAt: row.createdAt }
+    })).filter(item => !q || `${item.work.title} ${item.work.originalTitle} ${item.work.link?.title || ''} ${item.note}`.toLocaleLowerCase().includes(q))
     const pageSize = all ? Math.max(1, rows.length) : 12
     const pages = Math.max(1, Math.ceil(rows.length / pageSize))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))

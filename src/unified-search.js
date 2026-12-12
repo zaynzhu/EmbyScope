@@ -26,9 +26,10 @@ export function unifiedSearch(viewing, params, snapshot = viewing.snapshot()) {
       for (const item of component) (item.source === 'library' ? libraryKeys : traktKeys).add(item.key)
     }
   }
+  const revisions = new Map(viewing.store.servers().map(row => [row.id, row.revision]))
   const library = snapshot.items.filter(item => libraryKeys.has(item.key))
     .sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))
-    .map(item => ({ ...item, cache: snapshot.servers.find(server => server.id === item.serverId).datasets.catalog }))
+    .map(item => ({ ...item, serverRevision: revisions.get(item.serverId), cache: snapshot.servers.find(server => server.id === item.serverId).datasets.catalog }))
   const trakt = works.filter(item => traktKeys.has(item.key)).map(({ records, ...work }) => ({ ...work,
     counts: Object.fromEntries(['recent', 'watched', 'playback'].map(kind => [kind, records.filter(record => record.collection === kind).length])), updatedAt: records[0]?.snapshotAt || null
   })).sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))

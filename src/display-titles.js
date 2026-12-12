@@ -32,7 +32,7 @@ export function titleProjection(viewing, snapshot) {
     if (!value || typeof value !== 'object') return value
     const result = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, project(item)]))
     const translated = title(value)
-    if (translated && typeof value.title === 'string') {
+    if (translated && typeof value.title === 'string' && !value.link) {
       result.originalTitle = value.originalTitle || value.title
       result.title = translated
     }
