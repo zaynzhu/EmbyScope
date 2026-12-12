@@ -65,6 +65,72 @@ test('自动任务暂停、重复刷新及离线不产生虚假成功，启动�
   assert.equal(history.list(f.store.servers()).items[0].state, 'interrupted')
 })
 
+function blockLightRefresh(f) {
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const request = f.service.client.request.bind(f.service.client)
+  f.service.client.request = async (...args) => {
+    if (args[1].endsWith('/Views')) {
+      started.resolve()
+      await gate.promise
+    }
+    return request(...args)
+  }
+  return { started: started.promise, release: gate.resolve }
+}
+
+test('轻量更新期间请求完整校准只排一次，等待任务队列会包含后续校准', async t => {
+  const f = await fixture(t)
+  const gate = blockLightRefresh(f)
+  f.service.refresh(f.id, { full: false })
+  await gate.started
+  f.service.refresh(f.id)
+  f.service.refresh(f.id)
+  const drained = f.service.drain()
+  gate.release()
+  await drained
+  assert.deepEqual(f.runs().map(run => [run.mode, run.state]), [
+    ['full', 'completed'], ['light', 'completed'], ['full', 'completed']
+  ])
+  assert.ok(f.runs()[0].steps.some(step => step.kind === 'catalog'))
+})
+
+test('排队的手动校准优先于自动校准，不随自动更新暂停', async t => {
+  const f = await fixture(t)
+  const gate = blockLightRefresh(f)
+  f.service.updateSettings({ automaticUpdates: true })
+  const light = f.service.refresh(f.id, { full: false, automatic: true })
+  await gate.started
+  const full = f.service.refresh(f.id, { full: true, automatic: true })
+  const manual = f.service.refresh(f.id)
+  f.service.refresh(f.id)
+  f.service.refresh(f.id, { full: true, automatic: true })
+  f.service.updateSettings({ automaticUpdates: false })
+  gate.release()
+  await Promise.all([light, full, manual])
+  assert.deepEqual(f.runs().map(run => [run.mode, run.trigger, run.state]), [
+    ['full', 'manual', 'completed'], ['light', 'automatic', 'cancelled'], ['full', 'connection', 'completed']
+  ])
+  assert.equal(f.service.jobs.size, 0)
+})
+
+test('排队的自动校准尊重暂停，连接变更或退出后不沿用排队任务', async t => {
+  const f = await fixture(t)
+  for (const reason of ['pause', 'revision', 'stop']) {
+    const gate = blockLightRefresh(f)
+    f.service.updateSettings({ automaticUpdates: true })
+    f.service.refresh(f.id, { full: false })
+    await gate.started
+    f.service.refresh(f.id, { automatic: reason === 'pause' })
+    if (reason === 'pause') f.service.updateSettings({ automaticUpdates: false })
+    if (reason === 'revision') f.store.db.prepare('UPDATE servers SET revision=revision+1 WHERE id=?').run(f.id)
+    if (reason === 'stop') f.service.stopping = true
+    gate.release()
+    await f.service.drain()
+    assert.equal(f.runs().filter(run => run.mode === 'full').length, 1)
+  }
+})
+
 test('季集补齐单独记录每部读取结果，凭据失效不会错误标成连接变更', async t => {
   const f = await fixture(t, true)
   f.service.updateSettings({ automaticUpdates: true })

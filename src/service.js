@@ -96,7 +96,7 @@ export class Service {
     }
     // 旧任务只能读取旧版本，不允许把旧账号的数据写回新连接。
     const running = this.jobs.get(id)
-    if (changed && running) running.finally(() => this.refresh(id, { trigger: 'connection' })).catch(() => {})
+    if (changed && running) running.promise.finally(() => this.refresh(id, { trigger: 'connection' })).catch(() => {})
     else if (changed) this.refresh(id, { trigger: 'connection' })
     return this.publicServer(this.store.server(id))
   }
@@ -107,18 +107,25 @@ export class Service {
   }
   refresh(id, { full = true, automatic = false, trigger } = {}) {
     if (this.stopping || this.offline) return Promise.resolve()
-    if (this.jobs.has(id)) return this.jobs.get(id)
+    const running = this.jobs.get(id)
+    if (running) {
+      // 轻量更新不能代替全库校准。重复请求只留一个，手动校准优先于自动任务。
+      if (full && !running.full && (!running.next || !automatic)) running.next = { full, automatic, trigger }
+      return running.promise
+    }
     const row = this.store.server(id)
     if (!row) return Promise.resolve()
-    const job = this.sync(row, { full, automatic, trigger }).catch(() => {
+    const job = { full, next: null }
+    job.promise = this.sync(row, { full, automatic, trigger }).catch(() => {
       if (this.current(row)) this.store.db.prepare("UPDATE servers SET status='error',error='同步失败，未完整更新' WHERE id=?").run(id)
     }).finally(() => {
       this.jobs.delete(id)
       this.catalogProgress.delete(id)
       this.onSnapshot?.()
+      if (job.next && this.current(row)) return this.refresh(id, job.next)
     })
     this.jobs.set(id, job)
-    return job
+    return job.promise
   }
   current(row) { return this.store.server(row.id)?.revision === row.revision }
   failCache(row, kind, error) {
@@ -559,7 +566,7 @@ export class Service {
     }
   }
   async drain() {
-    await Promise.allSettled([...this.jobs.values(), ...this.images.values(), ...this.detailJobs.values(), ...this.resourceJobs.values(), ...this.playbackJobs.values()])
+    await Promise.allSettled([...Array.from(this.jobs.values(), job => job.promise), ...this.images.values(), ...this.detailJobs.values(), ...this.resourceJobs.values(), ...this.playbackJobs.values()])
     await Promise.allSettled([...this.seasonJobs.values()])
   }
 }

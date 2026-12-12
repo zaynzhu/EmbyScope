@@ -313,7 +313,7 @@ document.addEventListener('click', async event => {
       await showDetail(button.dataset.server, button.dataset.id, params)
     } else if (['refresh', 'full-refresh'].includes(button.dataset.action) || button.dataset.refresh) {
       await api('/api/refresh', 'POST', { server: button.dataset.refresh || state.server, mode: button.dataset.action === 'full-refresh' ? 'full' : 'light' })
-      toast(button.dataset.action === 'full-refresh' ? '已开始完整校准片库，按限速读取' : '已开始轻量更新，片库不会重扫')
+      toast(button.dataset.action === 'full-refresh' ? '已提交完整校准，若正在轻量更新将随后执行' : '已提交轻量更新，片库不会重扫')
       await loadView()
     } else if (button.dataset.action === 'add') editServer()
     else if (button.dataset.action === 'close') dialog.close()
