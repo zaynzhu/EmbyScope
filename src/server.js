@@ -22,6 +22,7 @@ import { ArrivalService } from './arrivals.js'
 import { monthlyReview } from './monthly.js'
 import { annualReport, anniversaries } from './reports.js'
 import { RatingService } from './ratings.js'
+import { pick } from './picker.js'
 import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
@@ -74,6 +75,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
     ['/api/viewing/today', (_, snapshot) => todaySnapshot(viewing, tracking, watchlist, snapshot)],
     ['/api/viewing/tracking', (params, snapshot) => tracking.list(params, { snapshot })],
     ['/api/viewing/search', (params, snapshot) => unifiedSearch(viewing, params, snapshot)],
+    ['/api/viewing/pick', (params, snapshot) => pick(watchlist, params, snapshot)],
     ['/api/viewing/watchlist', (params, snapshot, project) => watchlist.list(params, { snapshot, project })]
   ])
   const appSettings = () => ({ ...service.settings(), canExitOffline: service.offline && typeof onExitOffline === 'function' })

@@ -44,3 +44,28 @@ public struct WatchlistAdded: Decodable {
   public let id: String
   public let created: Bool
 }
+
+public struct WatchlistPick: Decodable {
+  public struct Choice: Decodable, Identifiable {
+    public let id: String
+    public let title: String
+    public let type: String
+    public let year: Int?
+    public let minutes: Int?
+    public let rating: Double?
+    public let genres: [String]
+    public let note: String
+    public let origin: WatchlistEntry.Work.Origin
+    public let sourceAvailable: Bool
+    public let resource: Media?
+    public var summary: String {
+      let typeName = ["Movie": "电影", "Series": "剧集"][type] ?? "未分类"
+      return [typeName, year.map(String.init), minutes.map { "\($0) 分钟" }, rating.map { String(format: "片库 %.1f 分", $0) }]
+        .compactMap { $0 }.joined(separator: " · ")
+    }
+  }
+  public let choice: Choice?
+  public let count: Int
+  public let total: Int
+  public let genres: [String]
+}

@@ -33,6 +33,7 @@ struct WatchlistView: View {
       HStack {
         SectionTitle(title: "待看片单", subtitle: "想看的作品、留给自己的备注 · 只保存在本机")
         Spacer()
+        Button("智能选片", systemImage: "shuffle") { app.navigate(to: .picker) }
         Button("记一部想看的", systemImage: "plus") { adding = true }.buttonStyle(GoldButton())
       }
       TextField("搜索片名或备注", text: $model.query).textFieldStyle(.roundedBorder).frame(maxWidth: 360)

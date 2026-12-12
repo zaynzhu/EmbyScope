@@ -96,6 +96,7 @@ private struct RootView: View {
             case .trakt: TraktView()
             case .tracking: TrackingView()
             case .watchlist: WatchlistView()
+            case .picker: WatchlistPickerView()
             case .search: SearchView()
             case .arrivals: ArrivalView()
             case .monthly: MonthlyView()
@@ -149,7 +150,7 @@ private struct RootView: View {
       Rectangle().fill(Theme.line).frame(height: 1)
       HStack(spacing: 22) {
         Text("观影助手").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-        navigation([.tracking, .watchlist, .search, .arrivals, .monthly, .yearly, .anniversaries, .doubanCollections, .doubanDraw])
+        navigation([.tracking, .watchlist, .picker, .search, .arrivals, .monthly, .yearly, .anniversaries, .doubanCollections, .doubanDraw])
         Spacer(minLength: 0)
       }.padding(.horizontal, 26).frame(height: 44)
     }

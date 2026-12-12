@@ -7,8 +7,9 @@ enum Page: String, CaseIterable {
   case doubanCollections = "我的片单"
   case doubanDraw = "回忆抽卡"
   case yearly = "年度报告", anniversaries = "历史上的今天"
+  case picker = "智能选片"
   var symbol: String {
-    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark"; case .search: "magnifyingglass"; case .arrivals: "bell"; case .monthly: "calendar"; case .doubanCollections: "list.star"; case .doubanDraw: "sparkles"; case .yearly: "chart.bar"; case .anniversaries: "calendar.badge.clock" }
+    switch self { case .home: "sparkles.tv"; case .overview: "square.grid.2x2"; case .library: "rectangle.stack"; case .douban: "checkmark.seal"; case .duplicates: "square.on.square"; case .settings: "externaldrive"; case .trakt: "clock.arrow.circlepath"; case .tracking: "play.rectangle"; case .watchlist: "bookmark"; case .search: "magnifyingglass"; case .arrivals: "bell"; case .monthly: "calendar"; case .doubanCollections: "list.star"; case .doubanDraw: "sparkles"; case .yearly: "chart.bar"; case .anniversaries: "calendar.badge.clock"; case .picker: "shuffle" }
   }
 }
 
@@ -149,6 +150,7 @@ final class AppModel {
     if page == .doubanDraw { await douban.loadStatus(client); return }
     if page == .monthly { await monthly.load(client); return }
     if page == .yearly || page == .anniversaries { reportRevision += 1; return }
+    if page == .picker { watchlist.revision += 1; return }
     if page == .arrivals { await arrivals.load(client); return }
     if page == .tracking { await tracking.load(client); return }
     if page == .watchlist { await watchlist.load(client); return }

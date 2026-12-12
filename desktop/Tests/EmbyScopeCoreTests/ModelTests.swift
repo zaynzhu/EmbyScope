@@ -3,6 +3,12 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func watchlistPickDoesNotInventMissingMetadata() throws {
+    let input = #"{"choice":{"id":"1","title":"想看的电影","type":"Movie","genres":[],"origin":{"kind":"manual"},"note":"","sourceAvailable":false},"count":1,"total":1,"genres":[]}"#
+    let result = try JSONDecoder().decode(WatchlistPick.self, from: Data(input.utf8))
+    #expect(result.choice?.summary == "电影")
+    #expect(result.choice?.resource == nil)
+  }
   @Test func ratingComparisonKeepsFiveAndTenPointScalesSeparate() throws {
     let json = #"{"link":{"title":"电影","type":"Movie","providerIds":{"tmdb":"77"}},"personal":4,"douban":{"value":8.4,"canRefresh":true},"tmdb":{"value":null,"canRefresh":false},"configured":true,"offline":false}"#
     let result = try JSONDecoder().decode(RatingComparison.self, from: Data(json.utf8))
