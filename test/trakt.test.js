@@ -438,6 +438,26 @@ test('Trakt 海报支持加密 TMDB 读取令牌，按类型和 ID 获取，图�
   await assert.rejects(service.request('/movies/1', { body: {}, signal: new AbortController().signal }), /不允许修改/)
 })
 
+test('豆瓣迁入的 TMDB 海报和 Trakt 海报并发读取仍共用两秒限流', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'embyscope-tmdb-'))
+  const starts = []
+  const fetchImpl = async url => {
+    starts.push(Date.now())
+    assert.equal(new URL(url).hostname, 'image.tmdb.org')
+    return new Response(Buffer.from([255, 216, 255, 1]))
+  }
+  const app = createApp({ dataDir, scheduler: false, doubanOptions: { fetchImpl }, traktOptions: { fetchImpl } })
+  t.after(async () => { await app.close(); rmSync(dataDir, { recursive: true, force: true }) })
+  app.trakt.posters.configure({ tmdbToken: 'fixture.private.tmdbtoken' })
+  const db = app.store.db
+  db.prepare('INSERT INTO douban_items VALUES(?,?,?)').run('1', 'Movie', JSON.stringify({ posterUrl: 'https://image.tmdb.org/t/p/w500/a.jpg' }))
+  db.prepare('INSERT INTO trakt_cache VALUES(?,?,?)').run('recent', JSON.stringify([{ type: 'movie', traktId: '2' }]), WHEN)
+  db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/2', '模拟电影', 'https://image.tmdb.org/t/p/w500/b.jpg', Date.now())
+  await Promise.all([app.douban.poster('1'), app.trakt.posters.get('movies', '2')])
+  assert.equal(starts.length, 2)
+  assert.ok(starts[1] - starts[0] >= 1995, '两侧请求应经过同一个限流队列')
+})
+
 test('Trakt 中文名独立于旧海报补全，同剧共用且中英文均可搜索，离线仍可展示', async t => {
   const { service, store, calls } = fixture(t, url => {
     if (url.pathname === '/shows/2') return Response.json({ ids: { trakt: 2, tmdb: 22 } })

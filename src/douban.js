@@ -111,7 +111,7 @@ export class DoubanService {
   }
   cancel() { this.controller?.abort(); return this.status() }
   async read(url, signal, { image = false, json = false, missingIsNull = false } = {}) {
-    const service = new URL(url).hostname === 'image.tmdb.org' ? 'tmdb-images' : 'douban'
+    const service = new URL(url).hostname === 'image.tmdb.org' ? 'tmdb' : 'douban'
     return this.limiter.run(service, async () => {
       signal.throwIfAborted()
       if (this.offline() || this.stopping) throw new RemoteError('当前模式不允许联网', 409)

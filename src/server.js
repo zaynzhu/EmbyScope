@@ -11,7 +11,7 @@ import { DoubanCollections } from './douban-collections.js'
 import { TraktService } from './trakt.js'
 import { episodeAudit } from './episode-audit.js'
 import { Service } from './service.js'
-import { EmbyClient, RemoteError } from './emby.js'
+import { EmbyClient, RateLimiter, RemoteError } from './emby.js'
 import { homeSnapshot } from './home.js'
 import { ViewingService } from './viewing.js'
 import { TrackingService } from './tracking.js'
@@ -54,9 +54,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
     timeout: Math.min(60000, Math.max(1000, Number(process.env.REQUEST_TIMEOUT_MS) || 12000)),
     retries: Math.min(2, Math.max(0, Number(process.env.REQUEST_RETRIES ?? 1) || 0))
   }), { cacheMinutes: Math.max(5, cacheMinutes), offline })
-  const douban = new DoubanService(store, { ...doubanOptions, offline: () => service.offline })
+  // 豆瓣迁入海报和 Trakt 资料都可能访问 TMDB，同一服务按同一个队列限流。
+  const limiter = traktOptions?.limiter ?? doubanOptions?.limiter ?? new RateLimiter()
+  const douban = new DoubanService(store, { ...doubanOptions, limiter, offline: () => service.offline })
   const doubanCollections = new DoubanCollections(store)
-  const trakt = new TraktService(store, { ...traktOptions, offline: () => service.offline })
+  const trakt = new TraktService(store, { ...traktOptions, limiter, offline: () => service.offline })
   const viewing = new ViewingService(service, trakt)
   const tracking = new TrackingService(viewing)
   const watchlist = new WatchlistService(viewing)
