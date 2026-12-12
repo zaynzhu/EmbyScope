@@ -39,6 +39,7 @@ EmbyScope is a personal dashboard for multiple Emby servers: one local administr
 - **Multiple libraries in one place**: switch between a server and an aggregate view; search films and series, and inspect libraries, recent additions, continue-watching items, and sources.
 - **Viewing records with clear provenance**: the Mac home screen shows Trakt history and playback progress, with an option to view server records; Douban ratings and short reviews remain separate.
 - **Daily viewing**: below viewing history and playback progress, the home screen suggests available next episodes and watchlist titles with library matches. Open arrival notices and monthly reviews from the second navigation row. Known Chinese titles appear across pages.
+- **Smart picks** use your entire watchlist and filters for genre, runtime, year and library rating. Explore monthly trends in the annual report, save a long image or make a poster of the first ten entries in a ranked Douban list.
 - **Continue watching and plan ahead**: Chinese Trakt details link to library sources; track next-episode availability, keep a local watchlist with notes and pins, and search libraries, viewing records, and Douban ratings together.
 - **Duplicate and metadata inspection**: associate sources using provider IDs, distinguish duplicate clues from season and metadata issues, and read resource paths on demand.
 - **Episode checks on demand**: the Mac app checks gaps within observed episode-number ranges, handles combined episodes, and shows matching episodes on other sources. Insufficient evidence is marked unconfirmed.
@@ -56,6 +57,8 @@ EmbyScope is a personal dashboard for multiple Emby servers: one local administr
 | Trakt history and playback progress | Supported | No corresponding UI yet |
 | Work matching, show tracking, local watchlist, unified search | Supported | No corresponding UI yet |
 | Home recommendations, arrival notices, monthly review | Supported | No corresponding UI yet |
+| Manual matching, random picks, library changes, cache management | Supported | No corresponding UI yet |
+| Annual reports, past anniversaries, rating comparisons, list posters | Supported | No corresponding UI yet |
 | Episode audit and sync-history windows | Supported | No corresponding UI yet |
 | Startup authentication | Optional password, off by default | Administrator password required |
 | Runtime | Bundled Node.js, runs with the app | Separate Node.js service or container |
@@ -78,7 +81,7 @@ npm run demo
 
 Open `http://127.0.0.1:3900` and set a temporary administrator password. The demo contains two simulated Emby servers; one returns 403 for continue-watching requests to demonstrate partial availability. A normal `Ctrl+C` shutdown removes demo data without writing to the production configuration directory.
 
-If you have already built the Mac app, you can also open its isolated demo:
+Quit any running copy of the Mac app before opening the isolated demo. It uses fictional records in a temporary directory, runs offline and supports picks, reports and PNG export.
 
 ```bash
 open dist/EmbyScope.app --args --demo
@@ -136,6 +139,15 @@ Select one server or all servers at the top, then search and filter the library.
 On Mac, open 「Trakt 观看 → 账号与配置」 to authorize with your own Client ID and a device code. Apple TV Infuse records must first reach the same Trakt account. Douban sync separately stores ratings, short reviews, and posters, without needing PixelReel or WhatShot to run.
 
 Emby, Trakt, and Douban remain separate rather than merging progress or claiming a unified history. Emby play counts, total viewing time, rankings, and trends are marked unavailable because no trusted history source is connected. Automatic TTD log integration is not implemented. Standard Emby sessions and Jiyingshi resume-activity detection are also explicitly distinguished.
+
+### Pick a title and share a report
+
+1. Use 「关联作品」 in the watchlist or a Douban detail to confirm an ID from the local library or Trakt. A movie matched to a Trakt title can trigger an arrival notice when a later sync finds it in the library.
+2. 「智能选片」 defaults to titles with a current library match. Set filters and use 「换一部」 to skip the current choice.
+3. 「年度报告」 counts each source separately. Select a month to explore its records. 「历史上的今天」 shows past ratings and short reviews from the same calendar day. Public averages can be requested on a Douban detail page.
+4. Preview 「年度报告 → 分享长图」 or 「我的片单 → 分享海报」, then save a PNG, copy the image or open the system share sheet.
+
+Open 「片库 → 片库变化」 to see additions, removals and name changes since the first successful full sync established a baseline. 「服务器设置 → 本机缓存」 shows storage usage and lets you clear recoverable images and resource locations by category.
 
 ### Inspect resources and episode gaps
 
@@ -256,8 +268,10 @@ npm run check
 For native Mac changes, also run:
 
 ```bash
-swift test --package-path desktop
+scripts/test-macos.sh
 ```
+
+The app version and build number come from [package.json](package.json). [Automated checks](.github/workflows/check.yml) run the Node.js and Swift tests on pushes and pull requests.
 
 Tests cover server isolation, identity matching, complete pagination, permission failures, credential protection, rate limits, caching, and episode classification. Simulated checks do not replace real-server validation; consult the records above for scope.
 
