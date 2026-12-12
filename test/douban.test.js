@@ -49,6 +49,21 @@ test('豆瓣按片名别名、类型与个人星级组合筛选，再对结果�
   assert.throws(() => service.list(new URLSearchParams({ rating: '6' })), { status: 400 })
 })
 
+test('豆瓣分页只解码当前页，保留非英文大小写、搜索符号与同日顺序', t => {
+  const { store, service } = fixture(t)
+  const insert = store.db.prepare('INSERT INTO douban_items VALUES(?,?,?)')
+  for (let i = 1; i <= 26; i++) {
+    const id = String(i).padStart(2, '0')
+    insert.run(id, 'Movie', JSON.stringify({ id, type: 'Movie', title: '海上', altTitle: 'ÉTÉ %_1', date: '2026-12-01' }))
+  }
+  const parse = t.mock.method(JSON, 'parse')
+  const last = service.list(new URLSearchParams({ q: 'été %_', page: '99' }))
+  assert.equal(parse.mock.callCount(), 2)
+  assert.deepEqual(last.items.map(item => item.id), ['25', '26'])
+  assert.equal(last.total, 26)
+  assert.equal(service.list(new URLSearchParams({ q: '海%上' })).total, 0)
+})
+
 test('豆瓣严格解析整页、实体解码，拒绝验证页和部分坏条目', () => {
   assert.equal(parseDoubanPage(html(item('1')))[0].comment, '短评 & 好')
   assert.equal(parseDoubanPage(html(item('1')))[0].type, 'Unknown')

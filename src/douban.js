@@ -23,6 +23,8 @@ export function allowedPoster(value) {
 export class DoubanService {
   constructor(store, { fetchImpl = fetch, limiter = new RateLimiter(), offline = () => false } = {}) {
     this.store = store
+    // SQLite 内置 lower 只处理 ASCII，保留原有 Unicode 别名搜索行为。
+    store.db.function('fold_title', { deterministic: true }, value => value.toLocaleLowerCase())
     this.fetchImpl = fetchImpl
     this.limiter = limiter
     this.offline = offline
@@ -59,14 +61,28 @@ export class DoubanService {
     const type = params.get('type') || ''
     const rating = params.get('rating') || ''
     if (rating && rating !== 'unrated' && !/^[1-5]$/.test(rating)) throw new RemoteError('请选择有效的豆瓣星级', 400)
-    let rows = this.store.db.prepare('SELECT data FROM douban_items').all().map(row => JSON.parse(row.data))
-    if (type) rows = rows.filter(item => item.type === type)
-    if (rating) rows = rows.filter(item => rating === 'unrated' ? item.rating == null : item.rating === Number(rating))
-    if (q) rows = rows.filter(item => `${item.title} ${item.altTitle || ''}`.toLocaleLowerCase().includes(q))
-    rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id))
-    const pages = Math.max(1, Math.ceil(rows.length / 24))
+    const filters = []
+    const values = []
+    if (type) {
+      filters.push('type=?')
+      values.push(type)
+    }
+    if (rating === 'unrated') filters.push("json_extract(data,'$.rating') IS NULL")
+    else if (rating) {
+      filters.push("json_extract(data,'$.rating')=?")
+      values.push(Number(rating))
+    }
+    if (q) {
+      filters.push("instr(fold_title(coalesce(json_extract(data,'$.title'),'') || ' ' || coalesce(json_extract(data,'$.altTitle'),'')), ?) > 0")
+      values.push(q)
+    }
+    const where = filters.length ? 'WHERE ' + filters.join(' AND ') : ''
+    const { total } = this.store.db.prepare(`SELECT count(*) AS total FROM douban_items ${where}`).get(...values)
+    const pages = Math.max(1, Math.ceil(total / 24))
     const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('page')) || 1)))
-    return { items: rows.slice((page - 1) * 24, page * 24), total: rows.length, page, pages }
+    const rows = this.store.db.prepare(`SELECT data FROM douban_items ${where}
+      ORDER BY coalesce(json_extract(data,'$.date'),'') DESC, id LIMIT 24 OFFSET ?`).all(...values, (page - 1) * 24)
+    return { items: rows.map(row => JSON.parse(row.data)), total, page, pages }
   }
   draw(params) {
     const rating = params.get('rating')
