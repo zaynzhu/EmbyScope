@@ -41,13 +41,26 @@ export class Service {
       const cache = kind === 'catalog' && catalogCache !== undefined ? catalogCache : this.store.cache(id, kind)
       datasets[kind] = {
         available: cache?.data != null, updatedAt: cache?.updatedAt || null, error: cache?.error || null,
-        warning: kind === 'catalog' ? this.catalogWarning(cache) : null,
-        stale: !!cache?.data && (!!cache.error || ['offline', 'denied', 'error'].includes(status) || Date.now() - Date.parse(cache.updatedAt) > (kind === 'catalog' ? (row.fullHours || 24) * 3600000 : row.lightMinutes * 60000))
+        warning: kind === 'catalog' ? this.catalogWarning(cache) : null
       }
     }
     const warning = datasets.catalog.warning
-    return { id, name, url, proxyUrl: row.proxyUrl || null, lightMinutes: row.lightMinutes, fullHours: row.fullHours, nsfw: !!row.nsfw, status: status === 'online' && warning ? 'partial' : status,
-      error: error || warning, attemptedAt, syncing: this.jobs.has(id), catalogProgress: this.catalogProgress.get(id) || null, episodeSync: this.episodeSummary(row, catalogCache), datasets }
+    return this.currentStatus({ id, name, url, proxyUrl: row.proxyUrl || null, lightMinutes: row.lightMinutes, fullHours: row.fullHours, nsfw: !!row.nsfw,
+      status: status === 'online' && warning ? 'partial' : status, error: error || warning, attemptedAt, episodeSync: this.episodeSummary(row, catalogCache), datasets })
+  }
+  // 无数据库写入时，时间和同步队列仍会变化。仅以公开摘要重算，不保留所有单集快照。
+  currentStatus(server) {
+    const { id, status, fullHours, lightMinutes, episodeSync } = server
+    const now = Date.now()
+    const datasets = {}
+    for (const [kind, cache] of Object.entries(server.datasets)) {
+      const ttl = kind === 'catalog' ? (fullHours || 24) * 3600000 : lightMinutes * 60000
+      const stale = cache.available && (!!cache.error || ['offline', 'denied', 'error'].includes(status) || now - Date.parse(cache.updatedAt) > ttl)
+      datasets[kind] = { ...cache, stale }
+    }
+    return { ...server, datasets, syncing: this.jobs.has(id), catalogProgress: this.catalogProgress.get(id) || null,
+      episodeSync: episodeSync && { ...episodeSync, syncing: this.seasonJobs.has(id), stale: episodeSync.failed > 0 ||
+        !!episodeSync.updatedAt && now - Date.parse(episodeSync.updatedAt) > episodeSync.cacheHours * 3600000 } }
   }
   catalogWarning(cache) {
     return cache?.data?.some(item => !['Movie', 'Series', 'Season', 'Episode'].includes(item.type))
@@ -262,7 +275,6 @@ export class Service {
     let total = 0
     let failed = 0
     let oldest = null
-    const ttl = Math.max(10080, this.cacheMinutes) * 60000
     for (const item of series) {
       const cache = caches.get(item.id)
       if (cache?.error) failed++
@@ -274,8 +286,7 @@ export class Service {
     }
     return { completed, series: series.length, failed, knownEpisodes: total,
       total: catalog?.data && completed === series.length ? total : null,
-      updatedAt: oldest, stale: failed > 0 || !!oldest && Date.now() - Date.parse(oldest) > ttl,
-      syncing: this.seasonJobs.has(row.id), batchSize: 20, batchMinutes: 5, cacheHours: Math.max(10080, this.cacheMinutes) / 60 }
+      updatedAt: oldest, batchSize: 20, batchMinutes: 5, cacheHours: Math.max(10080, this.cacheMinutes) / 60 }
   }
   startSeasonSync(row) {
     if (!this.settings().automaticUpdates) return
@@ -470,31 +481,37 @@ export class Service {
   }
   library(params, project = originalTitles) {
     const rows = this.selected(params.get('server'))
-    const catalogs = new Map(rows.map(row => [row.id, this.store.cache(row.id, 'catalog')]))
     const reviewing = params.get('duplicates') === 'true'
     // 只复用最近一个范围的普通片库。库内外写入都会失效，排查页和随时间变化的状态始终重新计算。
     const version = this.store.db.prepare("SELECT total_changes() || ':' || data_version AS value FROM pragma_data_version").get().value
     const scope = params.get('server') || 'all'
     const saved = this.libraryCache
-    let items
+    let items, servers
     if (!reviewing && saved?.version === version && saved.scope === scope && saved.project === project) {
       items = saved.items
+      servers = saved.servers.map(server => this.currentStatus(server))
     } else {
-      items = reviewing ? this.comparisons(rows, catalogs).filter(group => matchesReview(group, params.get('review') || 'issues'))
-        : groupWorks(this.collect(rows, 'catalog', catalogs).filter(item => ['Movie', 'Series'].includes(item.type)))
-      items = project(items).sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))
-      if (!reviewing) this.libraryCache = { version, scope, project, items }
+      const catalogs = new Map(rows.map(row => [row.id, this.store.cache(row.id, 'catalog')]))
+      servers = rows.map(row => this.publicServer(row, catalogs.get(row.id)))
+      if (reviewing) {
+        items = project(this.comparisons(rows, catalogs).filter(group => matchesReview(group, params.get('review') || 'issues')))
+      } else {
+        const media = this.collect(rows, 'catalog', catalogs).filter(item => ['Movie', 'Series'].includes(item.type))
+        // 单服筛选时译名仍需核对其他服务器上的同编号冲突。
+        items = project(groupWorks(media), scope === 'all' ? { items: media } : undefined)
+      }
+      items.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))
+      if (!reviewing) this.libraryCache = { version, scope, project, items, servers }
     }
     const query = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
     const type = params.get('type')
     if (type || query) items = items.filter(item => (!type || item.type === type) && (!query || item.sources.some(source => `${source.title} ${source.originalTitle || ''}`.toLocaleLowerCase().includes(query))))
     const pageSize = Math.min(60, Math.max(1, Number.parseInt(params.get('pageSize')) || 24))
-    const knownServers = rows.filter(row => catalogs.get(row.id)?.data != null).length
+    const knownServers = servers.filter(server => server.datasets.catalog.available).length
     const total = knownServers ? items.length : null
     const pages = Math.max(1, Math.ceil((total || 0) / pageSize))
     const page = Math.min(pages, Math.max(1, Number.parseInt(params.get('page')) || 1))
-    return { items: items.slice((page - 1) * pageSize, page * pageSize), total, page, pages, pageSize, knownServers,
-      servers: rows.map(row => this.publicServer(row, catalogs.get(row.id))) }
+    return { items: items.slice((page - 1) * pageSize, page * pageSize), total, page, pages, pageSize, knownServers, servers }
   }
   inventory(serverId) {
     const rows = this.selected(serverId)

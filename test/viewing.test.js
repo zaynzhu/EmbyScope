@@ -829,6 +829,28 @@ test('连续翻页复用同范围的作品排序，改名、切服与缓存写�
   assert.equal(page({}).items[0].title, '乙')
 })
 
+test('全服片库译名与分组共用输入，翻页不解码旧片库且实时刷新过期状态和同步进度', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { app, request } = await fixture(t)
+  app.store.db.prepare('INSERT INTO trakt_metadata VALUES(?,?,?,?)').run('movies/1', '中文片名', null, Date.now())
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '11' }), media('a', 'show', 'Series', { Tmdb: '22' })])
+  app.store.saveCache('a', 'catalogInfo', { mode: 'seasons' })
+  app.store.saveCache('a', 'seasons:show', [{ episodeCount: 9 }])
+  const cache = t.mock.method(app.store, 'cache')
+  const first = (await request('/api/library')).data
+  assert.ok(first.items.some(item => item.title === '中文片名'))
+  assert.equal(first.servers[0].datasets.catalog.stale, false)
+  assert.equal(first.servers[0].episodeSync.stale, false)
+  t.mock.timers.tick(8 * 86400000)
+  app.service.catalogProgress.set('a', { loaded: 32 })
+  const second = (await request('/api/library?page=2&pageSize=1')).data
+  assert.equal(second.servers[0].datasets.catalog.stale, true)
+  assert.equal(second.servers[0].episodeSync.stale, true)
+  assert.equal(second.servers[0].episodeSync.total, 9)
+  assert.equal(second.servers[0].catalogProgress.loaded, 32)
+  assert.deepEqual(cache.mock.calls.filter(call => call.arguments[1] === 'catalog').map(call => call.arguments[0]), ['a', 'b'])
+})
+
 test('手动待看明确选中 Trakt 身份后可从未收录变为入库，解除关联保留原名、备注和置顶', async t => {
   const { app, request } = await fixture(t)
   app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())

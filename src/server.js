@@ -72,7 +72,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
   service.onSnapshot = change => arrivals.observe(change)
   trakt.onSnapshot = () => arrivals.observe()
   arrivals.observe()
-  const display = value => titleProjection(viewing)(value)
+  const display = (value, snapshot) => titleProjection(viewing, snapshot)(value)
   const viewingPages = new Map([
     ['/api/viewing/today', (_, snapshot) => todaySnapshot(viewing, tracking, watchlist, snapshot)],
     ['/api/viewing/tracking', (params, snapshot) => tracking.list(params, { snapshot })],
