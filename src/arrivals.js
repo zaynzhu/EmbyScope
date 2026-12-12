@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { episodeEvidence } from './episode-audit.js'
 import { RemoteError } from './emby.js'
+import { librarySnapshot, matchLibrary } from './viewing.js'
 
 // 调度每 30 秒检查一次，允许两次检查的启动偏差。分页用时不计入启动延迟。
 const SCHEDULE_GRACE_MS = 60000
@@ -122,6 +123,22 @@ export class ArrivalService {
     const rows = this.store.db.prepare("SELECT * FROM viewing_arrivals WHERE scope='' OR scope=? ORDER BY createdAt DESC,id DESC LIMIT 24 OFFSET ?").all(account, (page - 1) * 24)
     return { items: rows.map(row => ({ id: row.id, ...JSON.parse(row.data), createdAt: row.createdAt, readAt: row.readAt })),
       total, unread, page, pages, error: this.error }
+  }
+  target(id) {
+    const row = this.store.db.prepare("SELECT data FROM viewing_arrivals WHERE id=? AND (scope='' OR scope=?)").get(id, this.tracking.account() || '')
+    if (!row) throw new RemoteError('提示已不存在或属于其他账号', 404)
+    const { destination, work, sources } = JSON.parse(row.data)
+    if (destination.kind === 'tracking') {
+      const current = this.viewing.work(destination.key)
+      if (current.identityConflict || current.type !== 'Series') throw new RemoteError('剧集编号有冲突，请在追剧中核对', 409)
+      return { key: current.key }
+    }
+    // 以提示生成时的作品编号重新定位，兼容旧提示及服务器重建后变化的条目编号。
+    const match = matchLibrary(work, librarySnapshot(this.viewing.service))
+    const fresh = match.sources.filter(({ cache }) => cache.available && !cache.error && !cache.warning && !cache.stale)
+    const source = fresh.find(({ item }) => sources.includes(item.serverName)) || fresh[0]
+    if (!source) throw new RemoteError('当前片库无法确认这部电影的资源，请更新片库或查看待看片单', 404)
+    return { item: source.item }
   }
   markRead(id) {
     if (!this.store.db.prepare("UPDATE viewing_arrivals SET readAt=COALESCE(readAt,?) WHERE id=? AND (scope='' OR scope=?)").run(new Date().toISOString(), id, this.tracking.account() || '').changes) throw new RemoteError('提示已不存在或属于其他账号', 404)

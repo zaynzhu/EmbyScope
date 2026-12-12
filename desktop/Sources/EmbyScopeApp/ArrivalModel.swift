@@ -46,4 +46,19 @@ final class ArrivalModel {
       self.error = error.localizedDescription
     }
   }
+  func target(_ client: APIClient, id: String) async -> ArrivalTarget? {
+    generation += 1
+    let request = generation
+    loading = true
+    defer { if request == generation { loading = false } }
+    do {
+      let target: ArrivalTarget = try await client.get("api/viewing/arrivals/\(id)/target")
+      guard !Task.isCancelled, request == generation else { return nil }
+      error = nil
+      return target
+    } catch {
+      if !Task.isCancelled, request == generation { self.error = error.localizedDescription }
+      return nil
+    }
+  }
 }

@@ -28,6 +28,14 @@ struct ArrivalView: View {
               Text(entry.label).font(.callout)
               Text(entry.sources.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.secondary)
               HStack {
+                Button(entry.destination.kind == "tracking" ? "剧集详情" : "电影详情", systemImage: "arrow.up.right.square") {
+                  Task {
+                    guard let client = app.client, let target = await model.target(client, id: entry.id),
+                          app.authenticated, app.page == .arrivals else { return }
+                    if let item = target.item { await app.select(item) }
+                    else if let key = target.key { app.viewing.select(key: key, title: entry.work.title) }
+                  }
+                }.disabled(model.loading || model.saving)
                 Button(entry.destination.kind == "tracking" ? "查看追剧" : "查看待看片单") { app.navigate(to: entry.destination.kind == "tracking" ? .tracking : .watchlist) }
                 Spacer()
                 if entry.readAt == nil { Button("标为已读") { Task { if let client = app.client { await model.markRead(client, id: entry.id) } } }.disabled(model.saving) }

@@ -109,6 +109,24 @@ struct AppModelTests {
   private func arrivalResult(unread: Int, page: Int = 1) -> [String: Any] {
     ["items": [], "total": 25, "unread": unread, "page": page, "pages": 2]
   }
+  @Test func arrivalTargetsRespectSessionAndNewerSelection() async {
+    let (app, requests) = fixture()
+    let first = Task { await app.arrivals.target(app.client!, id: "old") }
+    let old = await requests.next()
+    let second = Task { await app.arrivals.target(app.client!, id: "new") }
+    let current = await requests.next()
+    #expect(current.request.url?.path == "/api/viewing/arrivals/new/target")
+    current.respond(["item": ["serverId": "b", "id": "movie", "title": "当前电影"]])
+    #expect(await second.value?.item?.key == "b:movie")
+    old.respond(["key": "shows/1"])
+    #expect(await first.value == nil)
+    let pending = Task { await app.arrivals.target(app.client!, id: "gone") }
+    let outdated = await requests.next()
+    app.arrivals.clear()
+    outdated.respond(["key": "shows/2"])
+    #expect(await pending.value == nil)
+    #expect(!app.arrivals.loading)
+  }
   @Test func arrivalsReadMutationRejectsOldListsAndClearedSessionResponses() async {
     let (app, requests) = fixture()
     let old = Task { await app.arrivals.load(app.client!) }

@@ -1,5 +1,10 @@
 import Foundation
 
+public struct ArrivalTarget: Decodable {
+  public let item: Media?
+  public let key: String?
+}
+
 public struct ArrivalList: Decodable {
   public struct Entry: Decodable, Identifiable {
     public struct Work: Decodable {

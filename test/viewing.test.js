@@ -397,6 +397,13 @@ test('入库提示通过真实同步保存入口比较有效基线，首次读�
   assert.equal(result.unread, 1)
   assert.equal(result.items[0].destination.kind, 'watchlist')
   assert.deepEqual(result.items[0].sources, ['来源 a'])
+  const target = '/api/viewing/arrivals/' + result.items[0].id + '/target'
+  assert.equal((await request(target)).data.item?.key, 'a:film')
+  assert.equal((await request('/api/viewing/arrivals')).data.unread, 1)
+  app.store.saveCache('a', 'catalog', [media('a', 'film', 'Movie', { Tmdb: '99' }, movie.title)])
+  assert.equal((await request(target)).status, 404)
+  app.store.saveCache('a', 'catalog', [media('a', 'new', 'Movie', { Tmdb: '11' })])
+  assert.equal((await request(target)).data.item.key, 'a:new')
   await app.service.refresh('a', { full: true })
   assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
   assert.equal((await request(`/api/viewing/arrivals/${result.items[0].id}`, 'PUT', {})).status, 200)
@@ -457,7 +464,10 @@ test('追剧入库提示由按剧读取触发，账号与目标集隔离，读�
   assert.equal(result.total, 1)
   assert.equal(result.items[0].destination.episode, 3)
   const id = result.items[0].id
+  const target = '/api/viewing/arrivals/' + id + '/target'
+  assert.equal((await request(target)).data.key, 'shows/2')
   app.trakt.write('traktCredentials', { accountId: 'another-account' }, true)
+  assert.equal((await request(target)).status, 404)
   assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
   assert.equal((await request(`/api/viewing/arrivals/${id}`, 'PUT', {})).status, 404)
   app.trakt.write('traktCredentials', { accountId: 'fixture-user' }, true)

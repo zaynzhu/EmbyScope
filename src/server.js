@@ -205,6 +205,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         const list = arrivals.list(url.searchParams)
         return send(response, 200, list.total ? display(list) : list)
       }
+      const arrivalTarget = path.match(/^\/api\/viewing\/arrivals\/([a-f0-9-]{36})\/target$/)
+      if (arrivalTarget && method === 'GET') return send(response, 200, arrivals.target(arrivalTarget[1]))
       const arrivalItem = path.match(/^\/api\/viewing\/arrivals\/([a-f0-9-]{36})$/)
       if (arrivalItem && method === 'PUT') return send(response, 200, arrivals.markRead(arrivalItem[1]))
       if (method === 'GET' && viewingPages.has(path)) {
