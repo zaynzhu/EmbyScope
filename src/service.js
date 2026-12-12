@@ -5,6 +5,8 @@ import { normalizeUrl, RemoteError } from './emby.js'
 import { comparisonGroups, matchesReview } from './comparison.js'
 import { SyncHistory } from './sync-history.js'
 
+const originalTitles = items => items
+
 export class Service {
   constructor(store, client, { cacheMinutes = 60, offline = false } = {}) {
     this.store = store
@@ -460,17 +462,26 @@ export class Service {
       resume: this.collect(rows, 'resume').sort((a, b) => (b.lastPlayed || '').localeCompare(a.lastPlayed || '')).slice(0, 24)
     }
   }
-  library(params, project = value => value) {
+  library(params, project = originalTitles) {
     const rows = this.selected(params.get('server'))
     const catalogs = new Map(rows.map(row => [row.id, this.store.cache(row.id, 'catalog')]))
     const reviewing = params.get('duplicates') === 'true'
-    let items = reviewing ? this.comparisons(rows, catalogs).filter(group => matchesReview(group, params.get('review') || 'issues'))
-      : groupWorks(this.collect(rows, 'catalog', catalogs).filter(item => ['Movie', 'Series'].includes(item.type)))
-    items = project(items)
+    // 只复用最近一个范围的普通片库。库内外写入都会失效，排查页和随时间变化的状态始终重新计算。
+    const version = this.store.db.prepare("SELECT total_changes() || ':' || data_version AS value FROM pragma_data_version").get().value
+    const scope = params.get('server') || 'all'
+    const saved = this.libraryCache
+    let items
+    if (!reviewing && saved?.version === version && saved.scope === scope && saved.project === project) {
+      items = saved.items
+    } else {
+      items = reviewing ? this.comparisons(rows, catalogs).filter(group => matchesReview(group, params.get('review') || 'issues'))
+        : groupWorks(this.collect(rows, 'catalog', catalogs).filter(item => ['Movie', 'Series'].includes(item.type)))
+      items = project(items).sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))
+      if (!reviewing) this.libraryCache = { version, scope, project, items }
+    }
     const query = (params.get('q') || '').trim().toLocaleLowerCase().slice(0, 200)
     const type = params.get('type')
-    items = items.filter(item => (!type || item.type === type) && (!query || item.sources.some(source => `${source.title} ${source.originalTitle || ''}`.toLocaleLowerCase().includes(query))))
-    items.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key))
+    if (type || query) items = items.filter(item => (!type || item.type === type) && (!query || item.sources.some(source => `${source.title} ${source.originalTitle || ''}`.toLocaleLowerCase().includes(query))))
     const pageSize = Math.min(60, Math.max(1, Number.parseInt(params.get('pageSize')) || 24))
     const knownServers = rows.filter(row => catalogs.get(row.id)?.data != null).length
     const total = knownServers ? items.length : null
