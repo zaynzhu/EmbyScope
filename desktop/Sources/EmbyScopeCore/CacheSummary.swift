@@ -21,6 +21,6 @@ public struct CacheSummary: Decodable {
   public let databaseBytes: Int64
   public let reusableBytes: Int64
   public static func size(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    bytes == 0 ? "0 字节" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
   }
 }

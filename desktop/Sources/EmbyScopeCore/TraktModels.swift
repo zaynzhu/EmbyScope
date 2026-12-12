@@ -23,6 +23,9 @@ public struct TraktStatus: Decodable {
   public let counts: Counts
   public let device: Device?
   public var busy: Bool { state != "idle" }
+  public var homeSubtitle: String {
+    ["Trakt", account, "同一部剧展示最近看过的一集"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+  }
 }
 
 public struct TraktItem: Decodable, Identifiable {

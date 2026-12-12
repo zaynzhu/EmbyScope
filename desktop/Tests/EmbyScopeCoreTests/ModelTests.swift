@@ -4,10 +4,16 @@ import Testing
 
 struct ModelTests {
   @Test func cacheSummarySeparatesProtectedAndRemovableRecords() throws {
+    #expect(CacheSummary.size(0) == "0 字节")
     let json = #"{"databaseBytes":8192,"reusableBytes":4096,"categories":[{"id":"douban","count":5,"removable":2,"bytes":1200,"busy":false},{"id":"marked","count":10,"removable":0,"bytes":3700,"busy":false}]}"#
     let result = try JSONDecoder().decode(CacheSummary.self, from: Data(json.utf8))
     #expect(result.categories[0].label == "可清理 2 条")
     #expect(result.categories[1].label == "保留")
+  }
+  @Test func homeWithoutTraktAccountUsesOneSeparator() throws {
+    let data = #"{"configured":false,"connected":false,"offline":true,"state":"idle","counts":{"recent":0,"watched":0,"playback":0}}"#
+    let status = try JSONDecoder().decode(TraktStatus.self, from: Data(data.utf8))
+    #expect(status.homeSubtitle == "Trakt · 同一部剧展示最近看过的一集")
   }
   @Test func watchlistPickDoesNotInventMissingMetadata() throws {
     let input = #"{"choice":{"id":"1","title":"想看的电影","type":"Movie","genres":[],"origin":{"kind":"manual"},"note":"","sourceAvailable":false},"count":1,"total":1,"genres":[]}"#

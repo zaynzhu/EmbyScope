@@ -77,7 +77,7 @@ struct TraktHomeSection: View {
     if let home = app.trakt.home {
       VStack(alignment: .leading, spacing: 28) {
         HStack(alignment: .top) {
-          SectionTitle(title: "最近看过的故事", subtitle: "Trakt · \(home.status.account ?? "") · 同一部剧展示最近看过的一集")
+          SectionTitle(title: "最近看过的故事", subtitle: home.status.homeSubtitle)
           Spacer()
           if home.status.busy { ProgressView().controlSize(.small) }
           Button("同步观看记录") {
