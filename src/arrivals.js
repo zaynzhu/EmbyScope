@@ -13,10 +13,12 @@ export class ArrivalService {
     this.store.db.exec(`CREATE TABLE IF NOT EXISTS viewing_arrival_baselines (key TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS viewing_arrivals (id TEXT PRIMARY KEY, scope TEXT NOT NULL, data TEXT NOT NULL, createdAt TEXT NOT NULL, readAt TEXT)`)
   }
-  observations() {
+  observations(change) {
     const service = this.viewing.service
     const snapshot = librarySnapshot(service)
     const rows = this.store.servers()
+    const confirmed = (id, kind) => !service.jobs.get(id)?.full ||
+      id === change?.serverId && (change.kind === 'catalog' || change.kind === kind)
     const topology = rows.map(row => [row.id, row.revision]).sort((a, b) => a[0].localeCompare(b[0]))
     const catalogEvidence = Object.fromEntries(rows.map(row => [`${row.id}:catalog`, this.store.cache(row.id, 'catalog')?.updatedAt || null]))
     const validCatalog = serverId => {
@@ -38,7 +40,8 @@ export class ArrivalService {
       const state = sources.length ? 'available' : entry.library.state === 'notFound' ? 'missing' : 'unknown'
       const proof = sources.map(source => `${source.item.serverId}:catalog`)
       const expiry = Math.min(...(sources.length ? sources.map(source => source.item.serverId) : rows.map(row => row.id)).map(catalogExpiry))
-      entries.push(observation(`watchlist:${entry.id}`, '', entry.work, state, sources.map(source => source.item.serverName), expiry, catalogEvidence, proof, { kind: 'watchlist' }))
+      const names = sources.filter(source => confirmed(source.item.serverId)).map(source => source.item.serverName)
+      entries.push(observation(`watchlist:${entry.id}`, '', entry.work, state, names, expiry, catalogEvidence, proof, { kind: 'watchlist' }))
     }
     const account = this.tracking.account()
     for (const entry of this.tracking.list(new URLSearchParams(), { all: true }).items) {
@@ -53,11 +56,11 @@ export class ArrivalService {
         evidence[key] = facts.updatedAt
         expiries.push(facts.expiresAt, catalogExpiry(source.item.serverId))
         if (source.state === 'available' && validCatalog(source.item.serverId)) {
-          sources.push(source.item.serverName)
+          if (confirmed(source.item.serverId, facts.kind)) sources.push(source.item.serverName)
           proof.push(key, `${source.item.serverId}:catalog`)
         }
       }
-      const state = sources.length ? 'available' : entry.state === 'notFound' && snapshot.complete ? 'missing' : 'unknown'
+      const state = proof.length ? 'available' : entry.state === 'notFound' && snapshot.complete ? 'missing' : 'unknown'
       const expiry = Math.min(Date.parse(entry.work.metadataAt) + 86400000, ...expiries, ...rows.map(row => catalogExpiry(row.id)))
       const target = entry.target
       entries.push(observation(`tracking:${account}:${entry.work.key}:${target.season}:${target.episode}`, account, entry.work, state, sources, expiry, evidence, proof,
@@ -69,7 +72,7 @@ export class ArrivalService {
     // 页面的普通读取只建立基线；只有成功保存片库／单集快照的回调允许生成提示。
     try {
       const now = Date.now()
-      const observations = this.observations()
+      const observations = this.observations(change)
       const active = new Set(observations.map(item => item.key))
       const previous = new Map(this.store.db.prepare('SELECT key,data FROM viewing_arrival_baselines').all().map(row => [row.key, JSON.parse(row.data)]))
       this.store.db.exec('BEGIN')
@@ -77,9 +80,8 @@ export class ArrivalService {
         for (const key of previous.keys()) if (!active.has(key)) this.store.db.prepare('DELETE FROM viewing_arrival_baselines WHERE key=?').run(key)
         for (const item of observations) {
           const before = previous.get(item.key)
-          // 全库任务先保存 catalog，再读取其他集合；期间打开页面不能吃掉待提交的变化。
-          const pendingSource = this.store.servers().some(row => this.viewing.service.jobs.has(row.id) && item.proof.some(key => key.startsWith(`${row.id}:`)))
-          if (!change && pendingSource && before?.state === 'missing' && item.state === 'available' && before.fingerprint === item.fingerprint) continue
+          // 其他服务器的成功回调也能看到提前写入的片库。等提供证据的来源完成后再推进基线。
+          if (item.state === 'available' && !item.sources.length && before?.state === 'missing' && before.fingerprint === item.fingerprint) continue
           const changedKey = change && `${change.serverId}:${change.kind}`
           const changedProof = changedKey && item.proof.includes(changedKey) && Date.parse(item.evidence[changedKey]) > (Date.parse(before?.evidence?.[changedKey]) || 0)
           if (before?.state === 'missing' && item.state === 'available' && before.fingerprint === item.fingerprint && before.validUntil > now && item.validUntil > now && changedProof) {

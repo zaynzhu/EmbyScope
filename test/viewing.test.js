@@ -581,3 +581,34 @@ test('全库同步中读取提示页不吞掉尚未完成提交的入库变化',
   await sync
   assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
 })
+
+test('另一台服务器先完成校准不会提前确认正在同步的入库变化', async t => {
+  const { app, request } = await fixture(t)
+  app.store.db.prepare("UPDATE cache SET updatedAt=? WHERE kind='catalog'").run(new Date(Date.now() - 1000).toISOString())
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  app.store.db.prepare('UPDATE servers SET secret=?').run(app.store.encrypt({ token: 'fixture', userId: 'fixture' }))
+  const entered = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  const film = { Id: 'film', Type: 'Movie', Name: 'Original Film', ProviderIds: { Tmdb: '11' } }
+  app.service.client = {
+    catalog: async row => ({ mode: 'full', items: row.id === 'a' ? [film] : [] }),
+    request: async (row, path) => {
+      if (row.id === 'a' && path.endsWith('/Views')) {
+        entered.resolve()
+        await gate.promise
+      }
+      return path.includes('/Latest') ? [] : { Items: [] }
+    }
+  }
+  const sync = app.service.refresh('a')
+  await entered.promise
+  try {
+    await app.service.refresh('b')
+    app.service.onSnapshot({ serverId: 'a', kind: 'episodes:other' })
+    assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  } finally { gate.resolve() }
+  await sync
+  const result = (await request('/api/viewing/arrivals')).data
+  assert.equal(result.total, 1)
+  assert.deepEqual(result.items[0].sources, ['来源 a'])
+})
