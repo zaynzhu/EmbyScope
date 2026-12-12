@@ -12,6 +12,7 @@ export class ArrivalService {
     this.tracking = tracking
     this.watchlist = watchlist
     this.store = viewing.store
+    this.completedSchedules = new Map()
     this.error = null
     this.store.db.exec(`CREATE TABLE IF NOT EXISTS viewing_arrival_baselines (key TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS viewing_arrivals (id TEXT PRIMARY KEY, scope TEXT NOT NULL, data TEXT NOT NULL, createdAt TEXT NOT NULL, readAt TEXT)`)
@@ -28,9 +29,34 @@ export class ArrivalService {
       const cache = snapshot.servers.find(server => server.id === serverId)?.datasets.catalog
       return cache?.available && !cache.error && !cache.warning && !cache.stale
     }
-    const catalogExpiry = serverId => {
-      const row = rows.find(row => row.id === serverId)
-      return Date.parse(catalogEvidence[`${serverId}:catalog`]) + (row?.fullHours || 24) * 3600000
+    const periods = new Map(rows.map(row => [row.id, (row.fullHours || 24) * 3600000]))
+    const catalogExpiry = (serverId, evidence = catalogEvidence) => Date.parse(evidence[`${serverId}:catalog`]) + periods.get(serverId)
+    const allCatalogExpiry = Math.min(...rows.map(row => catalogExpiry(row.id)))
+    // 校准可能交错完成。只记住本次运行中仍与现有快照对应的启动时间，不能用甲服的准点替乙服续期。
+    const schedules = new Map()
+    for (const { id } of rows) {
+      const updatedAt = catalogEvidence[`${id}:catalog`]
+      const completed = this.completedSchedules.get(id)
+      const job = service.jobs.get(id)
+      if (change?.kind === 'catalog' && change.serverId === id && validCatalog(id) && job?.scheduledAt != null) {
+        schedules.set(id, { updatedAt, scheduledAt: job.scheduledAt })
+      } else if (completed?.updatedAt === updatedAt) schedules.set(id, completed)
+    }
+    this.completedSchedules = schedules
+    const onSchedule = (before, now) => {
+      let earliest = Infinity
+      for (const { id } of rows) {
+        const deadline = catalogExpiry(id, before.evidence)
+        earliest = Math.min(earliest, deadline)
+        if (deadline > now) continue
+        const job = service.jobs.get(id)
+        const completed = schedules.get(id)
+        const started = job?.scheduledAt ?? job?.next?.scheduledAt ??
+          (completed && completed.updatedAt !== before.evidence[`${id}:catalog`] ? completed.scheduledAt : now)
+        if (started > deadline + SCHEDULE_GRACE_MS) return false
+      }
+      // 单剧证据、季集资料等更早过期时，不能用片库校准延长它们的期限。
+      return earliest === before.validUntil
     }
     const observation = (key, scope, work, state, sources, expiry, evidence, proof, destination) => ({
       key, scope, work, state, sources, validUntil: expiry, evidence, proof, destination,
@@ -42,7 +68,7 @@ export class ArrivalService {
       const sources = entry.library.sources.filter(source => validCatalog(source.item.serverId))
       const state = sources.length ? 'available' : entry.library.state === 'notFound' ? 'missing' : 'unknown'
       const proof = sources.map(source => `${source.item.serverId}:catalog`)
-      const expiry = Math.min(...(sources.length ? sources.map(source => source.item.serverId) : rows.map(row => row.id)).map(catalogExpiry))
+      const expiry = sources.length ? Math.min(...sources.map(source => catalogExpiry(source.item.serverId))) : allCatalogExpiry
       const names = sources.filter(source => confirmed(source.item.serverId)).map(source => source.item.serverName)
       entries.push(observation(`watchlist:${entry.id}`, '', entry.work, state, names, expiry, catalogEvidence, proof, { kind: 'watchlist' }))
     }
@@ -52,6 +78,7 @@ export class ArrivalService {
       const evidence = { ...catalogEvidence }
       const proof = []
       const expiries = []
+      const availableExpiries = []
       const sources = []
       for (const source of entry.sources) {
         const facts = episodeEvidence(service, source.item, snapshot)
@@ -59,12 +86,14 @@ export class ArrivalService {
         evidence[key] = facts.updatedAt
         expiries.push(facts.expiresAt, catalogExpiry(source.item.serverId))
         if (source.state === 'available' && validCatalog(source.item.serverId)) {
+          availableExpiries.push(Math.min(facts.expiresAt, catalogExpiry(source.item.serverId)))
           if (confirmed(source.item.serverId, facts.kind)) sources.push(source.item.serverName)
           proof.push(key, `${source.item.serverId}:catalog`)
         }
       }
       const state = proof.length ? 'available' : entry.state === 'notFound' && snapshot.complete ? 'missing' : 'unknown'
-      const expiry = Math.min(Date.parse(entry.work.metadataAt) + 86400000, ...expiries, ...rows.map(row => catalogExpiry(row.id)))
+      const expiry = Math.min(Date.parse(entry.work.metadataAt) + 86400000,
+        proof.length ? Math.max(...availableExpiries) : Math.min(...expiries, allCatalogExpiry))
       const target = entry.target
       entries.push(observation(`tracking:${account}:${entry.work.key}:${target.season}:${target.episode}`, account, entry.work, state, sources, expiry, evidence, proof,
         { kind: 'tracking', key: entry.work.key, season: target.season, episode: target.episode }))
@@ -73,16 +102,15 @@ export class ArrivalService {
       const cache = server.datasets.catalog
       return cache.available && !cache.warning && !cache.error && ['online', 'partial'].includes(server.status)
     })
-    return { entries, waitingForCatalog }
+    return { entries, waitingForCatalog, onSchedule }
   }
   observe(change = null) {
     // 只有成功保存片库／单集快照的回调允许生成提示。
     try {
       const now = Date.now()
-      const { entries, waitingForCatalog } = this.observations(change)
+      const { entries, waitingForCatalog, onSchedule } = this.observations(change)
       const jobs = this.viewing.service.jobs
       const scheduledAt = change?.kind === 'catalog' ? jobs.get(change.serverId)?.scheduledAt : null
-      const earliestStart = Math.min(now, ...Array.from(jobs.values(), job => job.scheduledAt ?? job.next?.scheduledAt ?? now))
       const active = new Set(entries.map(item => item.key))
       const previous = new Map(this.store.db.prepare('SELECT key,data FROM viewing_arrival_baselines').all().map(row => [row.key, row.data]))
       this.store.db.exec('BEGIN')
@@ -94,14 +122,13 @@ export class ArrivalService {
           const before = previous.has(item.key) ? JSON.parse(previous.get(item.key)) : null
           const wasMissing = before?.state === 'missing' && before.fingerprint === item.fingerprint
           // 其他来源更新时，过期只代表等待新快照。失败、换连接和长时间断档仍重建基线。
-          if (wasMissing && item.state === 'unknown' && waitingForCatalog && before.validUntil <= now &&
-            earliestStart <= before.validUntil + SCHEDULE_GRACE_MS) continue
+          if (wasMissing && item.state === 'unknown' && waitingForCatalog && before.validUntil <= now && onSchedule(before, now)) continue
           // 其他服务器的成功回调也能看到提前写入的片库。等提供证据的来源完成后再推进基线。
           if (wasMissing && item.state === 'available' && !item.sources.length) continue
           const changedKey = change && `${change.serverId}:${change.kind}`
           const changedProof = changedKey && item.proof.includes(changedKey) && Date.parse(item.evidence[changedKey]) > (Date.parse(before?.evidence?.[changedKey]) || 0)
-          const validBaseline = before?.validUntil > now || scheduledAt != null && scheduledAt <= before?.validUntil + SCHEDULE_GRACE_MS
-          if (wasMissing && item.state === 'available' && validBaseline && item.validUntil > now && changedProof) {
+          const validBaseline = wasMissing && (before.validUntil > now || scheduledAt != null && onSchedule(before, now))
+          if (validBaseline && item.state === 'available' && item.validUntil > now && changedProof) {
             const notice = { work: item.work, sources: item.sources, destination: item.destination }
             this.store.db.prepare('INSERT INTO viewing_arrivals VALUES(?,?,?,?,NULL)').run(randomUUID(), item.scope, JSON.stringify(notice), new Date(now).toISOString())
           }

@@ -704,6 +704,47 @@ test('多服同时到期时，空片库先完成也保留另一台正在校准�
   assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
 })
 
+for (const [first, delay] of [['a', 0], ['b', 0], ['b', 90000]]) {
+  test(`两服相隔两分钟到期，${first} 先完成，第二台${delay ? '延误时不误报' : '准点时提醒电影与下一集'}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const { app, request } = await fixture(t)
+    scheduledCatalog(app)
+    app.store.db.prepare('UPDATE servers SET fullHours=12').run()
+    t.mock.timers.tick(120000)
+    const series = { Id: 'show', Type: 'Series', Name: '演示剧', ProviderIds: { Tmdb: '22' } }
+    const raw = number => ({ Id: 'e' + number, Type: 'Episode', SeriesId: 'show', ParentIndexNumber: 1, IndexNumber: number })
+    app.store.saveCache('a', 'catalog', [series, raw(2)].map(item => normalizeItem(item, 'a')))
+    app.store.db.prepare('INSERT INTO trakt_details VALUES(?,?)').run('shows/2', JSON.stringify({ seasons: [{ number: 1, episodes: 8 }], checkedAt: new Date().toISOString() }))
+    await request('/api/viewing/tracking', 'PUT', { key: 'shows/2', following: true })
+    await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+    const gates = { a: Promise.withResolvers(), b: Promise.withResolvers() }
+    const catalog = app.service.client.catalog
+    app.service.client.catalog = async row => {
+      await gates[row.id].promise
+      const result = await catalog(row)
+      if (row.id === 'a') result.items.push(series, raw(2), raw(3))
+      return result
+    }
+    t.mock.timers.tick(12 * 3600000 - 120000)
+    app.store.db.prepare("UPDATE servers SET attemptedAt=? WHERE id='a'").run(new Date().toISOString())
+    app.service.tick()
+    t.mock.timers.tick(120000 + delay)
+    app.service.tick()
+    try {
+      t.mock.timers.tick(60000)
+      gates[first].resolve()
+      await app.service.refresh(first)
+    } finally {
+      gates.a.resolve()
+      gates.b.resolve()
+    }
+    await app.service.drain()
+    const notices = (await request('/api/viewing/arrivals')).data.items
+    assert.deepEqual(notices.map(notice => notice.destination.kind).sort(), delay ? [] : ['tracking', 'watchlist'])
+    for (const notice of notices) assert.deepEqual(notice.sources, ['来源 a'])
+  })
+}
+
 test('长时间离线后补跑、过期后手动校准、失败后恢复均不产生新入库', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { app, request } = await fixture(t)
