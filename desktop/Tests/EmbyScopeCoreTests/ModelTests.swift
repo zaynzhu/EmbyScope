@@ -3,6 +3,14 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func ratingComparisonKeepsFiveAndTenPointScalesSeparate() throws {
+    let json = #"{"link":{"title":"电影","type":"Movie","providerIds":{"tmdb":"77"}},"personal":4,"douban":{"value":8.4,"canRefresh":true},"tmdb":{"value":null,"canRefresh":false},"configured":true,"offline":false}"#
+    let result = try JSONDecoder().decode(RatingComparison.self, from: Data(json.utf8))
+    #expect(result.personal == 4)
+    #expect(result.douban.label == "8.4 / 10")
+    #expect(result.tmdb.label == "暂无评分")
+    #expect(result.tmdbHint == nil)
+  }
   @Test func annualCountsAndMemoryDoNotMergeSources() throws {
     let summary = #"{"total":2,"movies":1,"series":0,"unknown":1,"months":[2,0,0,0,0,0,0,0,0,0,0,0]}"#
     let input = #"{"year":"2025","years":["2025"],"timeZone":"UTC","trakt":\#(summary),"douban":\#(summary),"ratings":[1,0,0,1,0,0],"favorites":[],"ignoredTraktDates":1,"ignoredDoubanDates":0}"#

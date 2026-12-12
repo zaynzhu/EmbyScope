@@ -38,6 +38,7 @@ export class TraktPosters {
     this.service.store.db.exec('DELETE FROM trakt_posters')
     this.service.store.db.exec('DELETE FROM trakt_metadata')
     this.service.store.db.exec('DELETE FROM trakt_details')
+    this.service.store.db.exec("DELETE FROM public_ratings WHERE key LIKE 'tmdb:%'")
   }
   async close() {
     this.controller.abort()
@@ -138,7 +139,7 @@ export class TraktPosters {
       if (!response.ok) {
         if (response.status === 429) this.tmdbRetryAt = service.now() + Math.max(60000, (Number(response.headers.get('retry-after')) || 0) * 1000)
         await response.body?.cancel()
-        throw new RemoteError([401, 403].includes(response.status) ? 'TMDB 图片授权不可用，请检查海报配置' : 'TMDB 海报信息暂不可用', 502)
+        throw new RemoteError([401, 403].includes(response.status) ? 'TMDB 授权不可用，请检查海报配置' : 'TMDB 作品资料暂不可用', 502)
       }
       if (!(response.headers.get('content-type') || '').includes('application/json')) { await response.body?.cancel(); throw new RemoteError('TMDB 数据格式异常', 502) }
       const chunks = []
@@ -150,7 +151,12 @@ export class TraktPosters {
       }
       let data
       try { data = JSON.parse(Buffer.concat(chunks)) } catch { throw new RemoteError('TMDB 数据格式异常', 502) }
-      if (String(data?.id) !== mediaId) throw new RemoteError('TMDB 海报作品标识不符', 502)
+      if (String(data?.id) !== mediaId) throw new RemoteError('TMDB 作品标识不符', 502)
+      signal.throwIfAborted()
+      service.ensureOnline()
+      const score = Number.isInteger(data.vote_count) && data.vote_count > 0 && Number.isFinite(data.vote_average) &&
+        data.vote_average > 0 && data.vote_average <= 10 ? data.vote_average : null
+      service.store.db.prepare('INSERT OR REPLACE INTO public_ratings VALUES(?,?,?)').run(`tmdb:${kind}:${mediaId}`, score, service.now())
       const title = kind === 'movies' ? data.title : data.name
       return {
         localizedTitle: typeof title === 'string' && title.trim() && title.length <= 500 ? title.trim() : null,

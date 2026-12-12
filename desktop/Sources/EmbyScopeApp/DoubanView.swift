@@ -160,14 +160,13 @@ struct DoubanDetail: View {
             Text(item.title).font(.title2.weight(.semibold))
             if let alt = item.altTitle { Text(alt).font(.callout).foregroundStyle(Theme.secondary) }
             Text("\(item.typeLabel) · 标记已看 \(item.date ?? "日期未知")").font(.callout)
-            Text("我的豆瓣评分：\(item.ratingLabel)").foregroundStyle(Theme.accent)
-            if let average = item.averageRating { Text("豆瓣均分：\(average, specifier: "%.1f")").font(.caption) }
             Link("在豆瓣查看条目 ↗", destination: item.link)
             AddToWatchlistButton(origin: ["kind": "douban", "key": item.id]).id(item.id)
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         VStack(alignment: .leading, spacing: 12) {
-          Text("我的豆瓣短评").font(.headline)
+          RatingComparisonView(item: item)
+          Text("我的豆瓣短评").font(.headline).padding(.top, 8)
           if item.commentNeedsReview { Text("这条迁入的短评与影视信息相同，可能是旧采集结果，以下保留原文供核对。").font(.caption).foregroundStyle(Theme.accent) }
           Text(item.comment?.isEmpty == false ? item.comment! : "没有短评").font(.callout)
           if let intro = item.intro { Text("影视信息").font(.headline); Text(intro).font(.callout).foregroundStyle(Theme.secondary) }

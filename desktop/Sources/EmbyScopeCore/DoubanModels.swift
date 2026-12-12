@@ -97,3 +97,24 @@ public struct DoubanStatus: Decodable {
   public let offline: Bool
   public let canIncremental: Bool
 }
+
+public struct RatingComparison: Decodable {
+  public struct Score: Decodable {
+    public let value: Double?
+    public let checkedAt: String?
+    public let canRefresh: Bool
+    public var label: String { value.map { String(format: "%.1f / 10", $0) } ?? "暂无评分" }
+  }
+  public let link: WorkLink?
+  public let personal: Int?
+  public let douban: Score
+  public let tmdb: Score
+  public let configured: Bool
+  public let offline: Bool
+
+  public var tmdbHint: String? {
+    if link?.providerIds["tmdb"] == nil { return "关联含 TMDB 编号的作品，就能对照 TMDB 评分。" }
+    if !configured { return "在「Trakt 观看 → 账号与配置 → 海报来源」设置 TMDB 令牌即可读取评分。" }
+    return nil
+  }
+}

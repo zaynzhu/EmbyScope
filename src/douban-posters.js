@@ -74,14 +74,19 @@ export class DoubanPosters {
       const url = exactPoster(payload, item.id, this.allowed)
       if (url) return url
     }
-    // WhatShot 的精确 ID 详情路径；仅 404 才尝试另一媒体类型，访问限制直接向上抛出。
+    const payload = await this.details(item, signal)
+    return payload && detailPoster(payload, item.id, this.allowed)
+  }
+  async details(item, signal) {
+    // 海报与评分都只接受对应豆瓣编号的详情，仅 404 才尝试另一媒体类型。
     const kinds = item.type === 'Series' ? ['tv', 'movie'] : ['movie', 'tv']
     for (const kind of kinds) {
       const bytes = await this.service.read(`https://m.douban.com/rexxar/api/v2/${kind}/${item.id}`, signal, { json: true, missingIsNull: true })
       if (bytes === null) continue
       let payload
-      try { payload = JSON.parse(bytes.toString('utf8')) } catch { throw new RemoteError('豆瓣详情响应异常，已停止补图', 502) }
-      return detailPoster(payload, item.id, this.allowed)
+      try { payload = JSON.parse(bytes.toString('utf8')) } catch { throw new RemoteError('豆瓣详情响应异常，已停止读取', 502) }
+      if (String(payload?.id) !== item.id) throw new RemoteError('豆瓣详情身份不匹配，已停止读取', 502)
+      return payload
     }
     return null
   }
