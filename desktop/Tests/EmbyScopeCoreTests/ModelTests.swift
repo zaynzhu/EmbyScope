@@ -3,6 +3,21 @@ import Testing
 @testable import EmbyScopeCore
 
 struct ModelTests {
+  @Test func annualCountsAndMemoryDoNotMergeSources() throws {
+    let summary = #"{"total":2,"movies":1,"series":0,"unknown":1,"months":[2,0,0,0,0,0,0,0,0,0,0,0]}"#
+    let input = #"{"year":"2025","years":["2025"],"timeZone":"UTC","trakt":\#(summary),"douban":\#(summary),"ratings":[1,0,0,1,0,0],"favorites":[],"ignoredTraktDates":1,"ignoredDoubanDates":0}"#
+    let report = try JSONDecoder().decode(AnnualReport.self, from: Data(input.utf8))
+    #expect(report.douban.details.contains("未分类 1"))
+    #expect(report.peak == 2)
+    #expect(report.months.count == 12)
+    #expect(report.months.first?.id == "2025-01")
+    #expect(report.months.last?.id == "2025-12")
+    #expect(report.months.first?.trakt == 2)
+    #expect(report.months.first?.douban == 2)
+    let memory = #"{"id":"douban:10","key":"10","source":"douban","title":"回忆","date":"2025-04-08","type":"Movie","rating":5}"#
+    let item = try JSONDecoder().decode(AnniversaryList.Memory.self, from: Data(memory.utf8))
+    #expect(item.subtitle == "豆瓣 · 电影 · 我的评分 5 / 5")
+  }
   @Test func libraryChangesUseLocalCalendarDayAcrossDaylightSaving() throws {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))

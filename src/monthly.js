@@ -14,7 +14,8 @@ const paginate = (items, value) => {
     series: items.filter(item => (item.work || item).type === 'Series').length }
 }
 
-export function monthlyReview(viewing, params, now = Date.now()) {
+// 月度、年度与往年同日回顾共用日期证据，不把续播、无效和未来日期计为已看。
+export function reviewRecords(viewing, params, now) {
   const timeZone = params.get('timeZone') || 'Asia/Shanghai'
   let formatter
   try { formatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }) }
@@ -24,30 +25,46 @@ export function monthlyReview(viewing, params, now = Date.now()) {
     return `${parts.year}-${parts.month}-${parts.day}`
   }
   const today = localDate(now)
+  const trakt = []
+  let ignoredTraktDates = 0
+  for (const { records, ...work } of viewing.works()) {
+    const dates = new Set()
+    for (const record of records) {
+      if (record.collection === 'playback') continue
+      const time = Date.parse(record.watchedAt)
+      if (typeof record.watchedAt !== 'string' || !validDay(record.watchedAt.slice(0, 10)) || !Number.isFinite(time) || time > now) { ignoredTraktDates++; continue }
+      dates.add(localDate(time))
+    }
+    if (dates.size) trakt.push({ work, dates: [...dates].sort() })
+  }
+  let ignoredDoubanDates = 0
+  const douban = viewing.store.db.prepare("SELECT d.data, json_extract(l.data,'$.type') AS linkedType FROM douban_items d LEFT JOIN viewing_links l ON l.key='douban:' || d.id")
+    .all().map(row => {
+      const item = JSON.parse(row.data)
+      if (item.type === 'Unknown' && row.linkedType) item.type = row.linkedType
+      return item
+    }).filter(item => {
+      if (!validDay(item.date) || item.date > today) { ignoredDoubanDates++; return false }
+      return true
+    })
+  return { today, timeZone, trakt, douban, ignoredTraktDates, ignoredDoubanDates }
+}
+
+export function monthlyReview(viewing, params, now = Date.now()) {
+  const records = reviewRecords(viewing, params, now)
+  const { today, timeZone, ignoredTraktDates, ignoredDoubanDates } = records
   const month = params.get('month') || today.slice(0, 7)
   if (!/^(?:19|20|21)\d{2}-(?:0[1-9]|1[0-2])$/.test(month)) throw new RemoteError('请选择有效月份', 400)
   const months = new Set([today.slice(0, 7), month])
   const trakt = []
-  let ignoredTraktDates = 0
-  for (const { records, ...work } of viewing.works()) {
-    const dates = []
-    for (const record of records) {
-      if (record.collection === 'playback') continue
-      const time = Date.parse(record.watchedAt)
-      if (!validDay(record.watchedAt?.slice(0, 10)) || !Number.isFinite(time) || time > now) { ignoredTraktDates++; continue }
-      const date = localDate(time)
-      months.add(date.slice(0, 7))
-      if (date.startsWith(month)) dates.push(date)
-    }
-    // 按作品去重，不把最近历史和全部已看中重复出现的记录累加为观看次数。
-    if (dates.length) trakt.push({ work, date: dates.sort().at(-1) })
+  for (const { work, dates } of records.trakt) {
+    for (const date of dates) months.add(date.slice(0, 7))
+    const date = dates.findLast(day => day.startsWith(month))
+    if (date) trakt.push({ work, date })
   }
-  let ignoredDoubanDates = 0
-  const douban = viewing.store.db.prepare('SELECT data FROM douban_items').all().map(row => JSON.parse(row.data)).filter(item => {
-    const date = item.date
-    if (!validDay(date) || date > today) { ignoredDoubanDates++; return false }
-    months.add(date.slice(0, 7))
-    return date.startsWith(month)
+  const douban = records.douban.filter(item => {
+    months.add(item.date.slice(0, 7))
+    return item.date.startsWith(month)
   })
   trakt.sort((a, b) => b.date.localeCompare(a.date) || a.work.key.localeCompare(b.work.key))
   douban.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id))

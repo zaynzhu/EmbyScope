@@ -99,6 +99,8 @@ private struct RootView: View {
             case .search: SearchView()
             case .arrivals: ArrivalView()
             case .monthly: MonthlyView()
+            case .yearly: AnnualView()
+            case .anniversaries: AnniversaryView()
             case .settings: SettingsView()
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -112,7 +114,7 @@ private struct RootView: View {
     }.background(Theme.background).foregroundStyle(Theme.text)
       .sheet(item: Bindable(app.viewing).selection) { selection in TraktDetailView(selected: selection) }
       .sheet(item: Bindable(app).doubanSelection) { item in DoubanDetail(item: item) }
-      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear(); app.today.clear(); app.arrivals.clear(); app.monthly.clear() }
+      .onChange(of: app.trakt.status?.account) { _, _ in app.viewing.clear(); app.tracking.clear(); app.today.clear(); app.arrivals.clear(); app.monthly.clear(); app.reportRevision += 1 }
       .onChange(of: systemReduceMotion, initial: true) { _, value in if value { app.reduceMotion = true } }
   }
   private var header: some View {
@@ -141,13 +143,13 @@ private struct RootView: View {
           Text("全部服务器").tag("all")
           ForEach(app.servers) { server in Text(server.name).tag(server.id) }
         }.labelsHidden().frame(width: 166)
-          .disabled(app.page == .douban || app.page == .doubanCollections || app.page == .doubanDraw || app.page == .trakt || app.page == .tracking || app.page == .watchlist || app.page == .search || app.page == .arrivals || app.page == .monthly)
+          .disabled(![Page.home, .overview, .library, .duplicates, .settings].contains(app.page))
           .onChange(of: app.server) { _, _ in Task { await app.switchServer() } }
       }.padding(.horizontal, 26).frame(height: 65)
       Rectangle().fill(Theme.line).frame(height: 1)
       HStack(spacing: 22) {
         Text("观影助手").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-        navigation([.tracking, .watchlist, .search, .arrivals, .monthly, .doubanCollections, .doubanDraw])
+        navigation([.tracking, .watchlist, .search, .arrivals, .monthly, .yearly, .anniversaries, .doubanCollections, .doubanDraw])
         Spacer(minLength: 0)
       }.padding(.horizontal, 26).frame(height: 44)
     }

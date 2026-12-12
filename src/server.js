@@ -20,6 +20,7 @@ import { todaySnapshot } from './today.js'
 import { titleProjection } from './display-titles.js'
 import { ArrivalService } from './arrivals.js'
 import { monthlyReview } from './monthly.js'
+import { annualReport, anniversaries } from './reports.js'
 import { unifiedSearch } from './unified-search.js'
 
 const deriveKey = promisify(scrypt)
@@ -201,6 +202,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || './data', client, 
         return send(response, 200, appSettings())
       }
       if (path === '/api/viewing/monthly' && method === 'GET') return send(response, 200, display(monthlyReview(viewing, url.searchParams)))
+      if (path === '/api/viewing/yearly' && method === 'GET') return send(response, 200, annualReport(viewing, url.searchParams))
+      if (path === '/api/viewing/anniversaries' && method === 'GET') return send(response, 200, anniversaries(viewing, url.searchParams))
       if (path === '/api/viewing/arrivals' && method === 'GET') {
         const list = arrivals.list(url.searchParams)
         return send(response, 200, list.total ? display(list) : list)
