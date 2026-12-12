@@ -3,6 +3,9 @@ import { librarySnapshot } from './viewing.js'
 import { episodeEvidence } from './episode-audit.js'
 import { RemoteError } from './emby.js'
 
+// 调度每 30 秒检查一次，允许两次检查的启动偏差。分页用时不计入启动延迟。
+const SCHEDULE_GRACE_MS = 60000
+
 export class ArrivalService {
   constructor(viewing, tracking, watchlist) {
     this.viewing = viewing
@@ -66,25 +69,37 @@ export class ArrivalService {
       entries.push(observation(`tracking:${account}:${entry.work.key}:${target.season}:${target.episode}`, account, entry.work, state, sources, expiry, evidence, proof,
         { kind: 'tracking', key: entry.work.key, season: target.season, episode: target.episode }))
     }
-    return entries
+    const waitingForCatalog = !snapshot.complete && snapshot.servers.every(server => {
+      const cache = server.datasets.catalog
+      return cache.available && !cache.warning && !cache.error && ['online', 'partial'].includes(server.status)
+    })
+    return { entries, waitingForCatalog }
   }
   observe(change = null) {
     // 页面的普通读取只建立基线；只有成功保存片库／单集快照的回调允许生成提示。
     try {
       const now = Date.now()
-      const observations = this.observations(change)
-      const active = new Set(observations.map(item => item.key))
+      const { entries, waitingForCatalog } = this.observations(change)
+      const jobs = this.viewing.service.jobs
+      const scheduledAt = change?.kind === 'catalog' ? jobs.get(change.serverId)?.scheduledAt : null
+      const earliestStart = Math.min(now, ...Array.from(jobs.values(), job => job.scheduledAt ?? now))
+      const active = new Set(entries.map(item => item.key))
       const previous = new Map(this.store.db.prepare('SELECT key,data FROM viewing_arrival_baselines').all().map(row => [row.key, JSON.parse(row.data)]))
       this.store.db.exec('BEGIN')
       try {
         for (const key of previous.keys()) if (!active.has(key)) this.store.db.prepare('DELETE FROM viewing_arrival_baselines WHERE key=?').run(key)
-        for (const item of observations) {
+        for (const item of entries) {
           const before = previous.get(item.key)
+          const wasMissing = before?.state === 'missing' && before.fingerprint === item.fingerprint
+          // 其他来源更新时，过期只代表等待新快照。失败、换连接和长时间断档仍重建基线。
+          if (wasMissing && item.state === 'unknown' && waitingForCatalog && before.validUntil <= now &&
+            earliestStart <= before.validUntil + SCHEDULE_GRACE_MS) continue
           // 其他服务器的成功回调也能看到提前写入的片库。等提供证据的来源完成后再推进基线。
-          if (item.state === 'available' && !item.sources.length && before?.state === 'missing' && before.fingerprint === item.fingerprint) continue
+          if (wasMissing && item.state === 'available' && !item.sources.length) continue
           const changedKey = change && `${change.serverId}:${change.kind}`
           const changedProof = changedKey && item.proof.includes(changedKey) && Date.parse(item.evidence[changedKey]) > (Date.parse(before?.evidence?.[changedKey]) || 0)
-          if (before?.state === 'missing' && item.state === 'available' && before.fingerprint === item.fingerprint && before.validUntil > now && item.validUntil > now && changedProof) {
+          const validBaseline = before?.validUntil > now || scheduledAt != null && scheduledAt <= before?.validUntil + SCHEDULE_GRACE_MS
+          if (wasMissing && item.state === 'available' && validBaseline && item.validUntil > now && changedProof) {
             const data = { work: item.work, sources: item.sources, destination: item.destination }
             this.store.db.prepare('INSERT INTO viewing_arrivals VALUES(?,?,?,?,NULL)').run(randomUUID(), item.scope, JSON.stringify(data), new Date(now).toISOString())
           }

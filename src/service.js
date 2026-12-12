@@ -115,7 +115,7 @@ export class Service {
     }
     const row = this.store.server(id)
     if (!row) return Promise.resolve()
-    const job = { full, next: null }
+    const job = { full, next: null, scheduledAt: full && automatic ? Date.now() : null }
     job.promise = this.sync(row, { full, automatic, trigger }).catch(() => {
       if (this.current(row)) this.store.db.prepare("UPDATE servers SET status='error',error='同步失败，未完整更新' WHERE id=?").run(id)
     }).finally(() => {

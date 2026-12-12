@@ -612,3 +612,79 @@ test('另一台服务器先完成校准不会提前确认正在同步的入库�
   assert.equal(result.total, 1)
   assert.deepEqual(result.items[0].sources, ['来源 a'])
 })
+
+function scheduledCatalog(app) {
+  app.store.db.prepare('UPDATE servers SET secret=?').run(app.store.encrypt({ token: 'fixture', userId: 'fixture' }))
+  app.service.updateSettings({ automaticUpdates: true })
+  const film = { Id: 'film', Type: 'Movie', Name: 'Original Film', ProviderIds: { Tmdb: '11' } }
+  app.service.client = {
+    catalog: async row => ({ mode: 'full', items: row.id === 'a' ? [film] : [] }),
+    request: async (_, path) => path.includes('/Latest') ? [] : { Items: [] }
+  }
+}
+
+test('定时校准按任务开始时核验未收录基线，四档周期、调度延迟和长分页均能提醒一次', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { app, request } = await fixture(t)
+  app.service.deleteServer('b')
+  scheduledCatalog(app)
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  let total = 0
+  for (const hours of [12, 24, 48, 168]) {
+    app.store.db.prepare('UPDATE servers SET fullHours=?').run(hours)
+    app.store.saveCache('a', 'catalog', [])
+    app.service.onSnapshot()
+    t.mock.timers.tick(hours * 3600000 + (hours === 12 ? 0 : 30000))
+    app.trakt.onSnapshot()
+    app.service.tick()
+    t.mock.timers.tick(120000)
+    await app.service.drain()
+    assert.equal(app.service.history.list(app.store.servers()).items[0].state, 'completed')
+    assert.equal((await request('/api/viewing/arrivals')).data.total, ++total)
+    await app.service.refresh('a')
+    assert.equal((await request('/api/viewing/arrivals')).data.total, total)
+  }
+})
+
+test('多服同时到期时，空片库先完成也保留另一台正在校准的有效基线', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { app, request } = await fixture(t)
+  scheduledCatalog(app)
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  const gate = Promise.withResolvers()
+  const catalog = app.service.client.catalog
+  app.service.client.catalog = async row => {
+    if (row.id === 'a') await gate.promise
+    return catalog(row)
+  }
+  t.mock.timers.tick(86400000 + 5000)
+  app.service.tick()
+  try {
+    t.mock.timers.tick(120000)
+    await app.service.refresh('b')
+    assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  } finally { gate.resolve() }
+  await app.service.drain()
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+})
+
+test('长时间离线后补跑、过期后手动校准、失败后恢复均不产生新入库', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { app, request } = await fixture(t)
+  app.service.deleteServer('b')
+  scheduledCatalog(app)
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  for (const mode of ['late', 'manual', 'failure']) {
+    app.store.saveCache('a', 'catalog', [])
+    app.service.onSnapshot()
+    t.mock.timers.tick(86400000 + (mode === 'late' ? 3600000 : 10000))
+    if (mode === 'failure') {
+      app.service.client.catalog = async () => { throw new Error('模拟失败') }
+      app.service.tick()
+      await app.service.drain()
+      scheduledCatalog(app)
+    }
+    await app.service.refresh('a', { automatic: mode !== 'manual' })
+    assert.equal((await request('/api/viewing/arrivals')).data.total, 0)
+  }
+})
