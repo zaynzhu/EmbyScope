@@ -109,24 +109,26 @@ export class Service {
     this.store.db.prepare('DELETE FROM servers WHERE id=?').run(id)
     this.playbackObservers.delete(id)
   }
-  refresh(id, { full = true, automatic = false, trigger } = {}) {
+  refresh(id, { full = true, automatic = false, trigger, scheduledAt = full && automatic ? Date.now() : null } = {}) {
     if (this.stopping || this.offline) return Promise.resolve()
     const running = this.jobs.get(id)
     if (running) {
       // 轻量更新不能代替全库校准。重复请求只留一个，手动校准优先于自动任务。
-      if (full && !running.full && (!running.next || !automatic)) running.next = { full, automatic, trigger }
+      if (full && !running.full && (!running.next || !automatic)) running.next = { full, automatic, trigger, scheduledAt }
       return running.promise
     }
     const row = this.store.server(id)
     if (!row) return Promise.resolve()
-    const job = { full, next: null, scheduledAt: full && automatic ? Date.now() : null }
+    const job = { full, next: null, scheduledAt }
     job.promise = this.sync(row, { full, automatic, trigger }).catch(() => {
       if (this.current(row)) this.store.db.prepare("UPDATE servers SET status='error',error='同步失败，未完整更新' WHERE id=?").run(id)
     }).finally(() => {
       this.jobs.delete(id)
       this.catalogProgress.delete(id)
+      // 先交接已到期的校准，再复核基线，避免排队耗时被当成断档。
+      const next = job.next && this.current(row) ? this.refresh(id, job.next) : undefined
       this.onSnapshot?.()
-      if (job.next && this.current(row)) return this.refresh(id, job.next)
+      return next
     })
     this.jobs.set(id, job)
     return job.promise
@@ -575,7 +577,10 @@ export class Service {
       if (['online', 'partial'].includes(row.status)) this.startSeasonSync(row)
       const catalog = this.store.cache(row.id, 'catalog')
       const fullAttempt = this.store.cache(row.id, 'fullAttempt')?.data?.at || 0
-      const fullDue = (!catalog?.data || row.fullHours > 0 && Date.now() - Date.parse(catalog.updatedAt) >= row.fullHours * 3600000) && Date.now() - fullAttempt >= row.lightMinutes * 60000
+      const lastCatalog = Date.parse(catalog?.updatedAt)
+      // 轻量周期只约束重试，成功校准后按独立的完整周期调度。
+      const canAttempt = !catalog?.error && lastCatalog >= fullAttempt || Date.now() - fullAttempt >= row.lightMinutes * 60000
+      const fullDue = canAttempt && (!catalog?.data || row.fullHours > 0 && Date.now() - lastCatalog >= row.fullHours * 3600000)
       if (fullDue) this.refresh(row.id, { full: true, automatic: true })
       else if (!row.attemptedAt || Date.now() - Date.parse(row.attemptedAt) >= row.lightMinutes * 60000) this.refresh(row.id, { full: false, automatic: true })
     }

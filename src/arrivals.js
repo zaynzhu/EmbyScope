@@ -82,7 +82,7 @@ export class ArrivalService {
       const { entries, waitingForCatalog } = this.observations(change)
       const jobs = this.viewing.service.jobs
       const scheduledAt = change?.kind === 'catalog' ? jobs.get(change.serverId)?.scheduledAt : null
-      const earliestStart = Math.min(now, ...Array.from(jobs.values(), job => job.scheduledAt ?? now))
+      const earliestStart = Math.min(now, ...Array.from(jobs.values(), job => job.scheduledAt ?? job.next?.scheduledAt ?? now))
       const active = new Set(entries.map(item => item.key))
       const previous = new Map(this.store.db.prepare('SELECT key,data FROM viewing_arrival_baselines').all().map(row => [row.key, row.data]))
       this.store.db.exec('BEGIN')

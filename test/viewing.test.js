@@ -633,6 +633,55 @@ test('定时校准按任务开始时核验未收录基线，四档周期、调�
   }
 })
 
+test('完整校准周期短于轻量周期时仍按期提醒，失败后保留重试间隔', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { app, request } = await fixture(t)
+  app.service.deleteServer('b')
+  scheduledCatalog(app)
+  app.store.db.prepare('UPDATE servers SET fullHours=12,lightMinutes=1440').run()
+  app.store.saveCache('a', 'fullAttempt', { at: Date.now() })
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  t.mock.timers.tick(12 * 3600000)
+  app.service.tick()
+  await app.service.drain()
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+  const fail = t.mock.fn(async () => { throw new Error('模拟失败') })
+  app.service.client.catalog = fail
+  t.mock.timers.tick(12 * 3600000)
+  app.service.tick()
+  await app.service.drain()
+  t.mock.timers.tick(30000)
+  app.service.tick()
+  await app.service.drain()
+  assert.equal(fail.mock.callCount(), 1)
+})
+
+test('准点自动校准排在轻量更新后面，等待期间未收录基线仍然有效', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { app, request } = await fixture(t)
+  app.service.deleteServer('b')
+  scheduledCatalog(app)
+  await request('/api/viewing/watchlist', 'POST', { origin: { kind: 'trakt', key: 'movies/1' } })
+  const gate = Promise.withResolvers()
+  const previous = app.service.client.request
+  app.service.client.request = async (...args) => {
+    await gate.promise
+    return previous(...args)
+  }
+  t.mock.timers.tick(86400000 - 5000)
+  const light = app.service.refresh('a', { full: false })
+  try {
+    t.mock.timers.tick(10000)
+    app.service.tick()
+    t.mock.timers.tick(120000)
+    app.service.tick()
+    app.trakt.onSnapshot()
+  } finally { gate.resolve() }
+  await light
+  assert.equal(app.service.history.list(app.store.servers()).items[0].mode, 'full')
+  assert.equal((await request('/api/viewing/arrivals')).data.total, 1)
+})
+
 test('多服同时到期时，空片库先完成也保留另一台正在校准的有效基线', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { app, request } = await fixture(t)
