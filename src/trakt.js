@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { RateLimiter, RemoteError } from './emby.js'
 import { TraktPosters, posterUrl } from './trakt-posters.js'
+import { USER_AGENT } from './version.js'
 
 const API_ORIGIN = 'https://api.trakt.tv'
 const AUTH_ORIGIN = 'https://auth.trakt.tv'
@@ -160,7 +161,7 @@ export class TraktService {
       if (this.now() < this.retryAt) throw new RemoteError('Trakt 正在限流，请稍后重试', 429)
       const response = await this.fetchImpl(`${oauth ? AUTH_ORIGIN : API_ORIGIN}${path}`, {
         method: body ? 'POST' : 'GET', redirect: 'manual',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'EmbyScope/0.1.19', 'trakt-api-version': '2', 'trakt-api-key': clientId, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': USER_AGENT, 'trakt-api-version': '2', 'trakt-api-key': clientId, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.any([signal, AbortSignal.timeout(25000)])
       })

@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { APP_VERSION } from './version.js'
 
 export class RemoteError extends Error {
   constructor(message, status = 0) {
@@ -54,7 +55,7 @@ export class EmbyClient {
         this.controller.signal.throwIfAborted()
         return await this.limiter.run(url.origin, async () => {
           if (server.canRequest && !server.canRequest()) throw new RemoteError('自动更新已暂停', 409)
-          const authorization = `${mediaBrowser ? 'MediaBrowser' : 'Emby'} Client="EmbyScope", Device="EmbyScope", DeviceId="${server.id}", Version="1.0.0"`
+          const authorization = `${mediaBrowser ? 'MediaBrowser' : 'Emby'} Client="EmbyScope", Device="EmbyScope", DeviceId="${server.id}", Version="${APP_VERSION}"`
           const headers = {
             Authorization: authorization,
             // 极影视兼容层只从此请求头读取客户端设备身份。

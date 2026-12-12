@@ -8,7 +8,11 @@ eval "$(fnm env --shell zsh)"
 fnm use
 NODE_BINARY=$(command -v node)
 NODE_ROOT=${NODE_BINARY:A:h:h}
-[[ $(node -p 'process.versions.node') == "22.22.2" ]] || { print '请使用项目指定的 Node 22.22.2'; exit 1; }
+NODE_VERSION=$(<.node-version)
+[[ $(node -p 'process.versions.node') == "$NODE_VERSION" ]] || { print "请使用项目指定的 Node $NODE_VERSION"; exit 1; }
+APP_VERSION=$(plutil -extract version raw package.json)
+APP_BUILD=$(plutil -extract build raw package.json)
+[[ "$APP_VERSION" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' && "$APP_BUILD" =~ '^[1-9][0-9]*$' ]] || { print '版本号或构建号无效'; exit 1; }
 [[ $(node -p 'process.arch') == $(uname -m | sed 's/x86_64/x64/') ]] || { print 'Node 与本机架构不同'; exit 1; }
 # 不把依赖 Homebrew 动态库的运行时误当作独立发行版。
 if otool -L "$NODE_BINARY" | tail -n +2 | awk '{print $1}' | rg -v '^(/usr/lib/|/System/Library/)' >/dev/null; then
@@ -39,7 +43,7 @@ for artwork in desktop/assets/*.png; do
   # 发行资源只需要缩略图，原始生成稿留在源码目录。
   sips -Z 1000 -s format jpeg "$artwork" --out "$RESOURCES/${artwork:t:r}.jpg" >/dev/null
 done
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -49,8 +53,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>映览 · EmbyScope</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.27</string>
-<key>CFBundleVersion</key><string>28</string>
+<key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
+<key>CFBundleVersion</key><string>$APP_BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

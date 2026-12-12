@@ -1,5 +1,6 @@
 import { RemoteError } from './emby.js'
 import { imageMime } from './image.js'
+import { USER_AGENT } from './version.js'
 
 export function posterUrl(value) {
   if (typeof value !== 'string' || value.length > 2048) return null
@@ -132,7 +133,7 @@ export class TraktPosters {
       if (service.now() < this.tmdbRetryAt) throw new RemoteError('TMDB 正在限流，请稍后重试', 429)
       const url = new URL(`https://api.themoviedb.org/3/${kind === 'movies' ? 'movie' : 'tv'}/${mediaId}`)
       url.searchParams.set('language', 'zh-CN')
-      const headers = { Accept: 'application/json', 'User-Agent': 'EmbyScope/0.1.19' }
+      const headers = { Accept: 'application/json', 'User-Agent': USER_AGENT }
       if (token.includes('.')) headers.Authorization = `Bearer ${token}`
       else url.searchParams.set('api_key', token)
       const response = await service.fetchImpl(url.href, { headers, redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]) })
@@ -190,7 +191,7 @@ export class TraktPosters {
       service.ensureOnline()
       signal.throwIfAborted()
       if (service.now() < (tmdbToken ? this.tmdbRetryAt : service.retryAt)) throw new RemoteError('Trakt 正在限流，请稍后重试', 429)
-      const response = await service.fetchImpl(url, { redirect: 'manual', headers: { 'User-Agent': 'EmbyScope/0.1.19', Accept: 'image/webp,image/*' }, signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]) })
+      const response = await service.fetchImpl(url, { redirect: 'manual', headers: { 'User-Agent': USER_AGENT, Accept: 'image/webp,image/*' }, signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]) })
       if (!response.ok) {
         if (response.status === 429) {
           if (tmdbToken) this.tmdbRetryAt = service.now() + 60000
