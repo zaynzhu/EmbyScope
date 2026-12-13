@@ -175,6 +175,7 @@ private struct HeroView: View {
   let item: Media
   let hasTime: Bool
   var body: some View {
+    let bounds = RoundedRectangle(cornerRadius: 16)
     ZStack(alignment: .leading) {
       PosterView(item: item, hero: true)
       LinearGradient(stops: [.init(color: .black.opacity(0.91), location: 0), .init(color: .black.opacity(0.69), location: 0.38), .init(color: .black.opacity(0.05), location: 1)], startPoint: .leading, endPoint: .trailing).allowsHitTesting(false)
@@ -197,6 +198,9 @@ private struct HeroView: View {
         Button("显示这张海报") { withAnimation(app.animation) { _ = app.revealed.insert(item.key) } }
           .buttonStyle(GoldButton()).frame(maxWidth: .infinity, alignment: .trailing).padding(30)
       }
-    }.frame(height: 330).clipShape(RoundedRectangle(cornerRadius: 16))
+    }.frame(height: 330)
+      .clipShape(bounds)
+      // 竖版海报填满横幅后会向上溢出，裁剪显示的同时也要限制点击范围。
+      .contentShape(bounds)
   }
 }
