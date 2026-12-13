@@ -63,7 +63,7 @@ EmbyScope is a personal dashboard for multiple Emby servers: one local administr
 | Startup authentication | Optional password, off by default | Administrator password required |
 | Runtime | Bundled Node.js, runs with the app | Separate Node.js service or container |
 
-The current Mac build is **0.1.31 / build 32** and requires **macOS 14 or later**. Local validation used Apple Silicon. There is no native iOS or Android package. Remote reads still require network access to the relevant server.
+The current Mac build is **0.1.32 / build 33** and requires **macOS 14 or later**. Local validation used Apple Silicon. There is no native iOS or Android package. Remote reads still require network access to the relevant server.
 
 ---
 

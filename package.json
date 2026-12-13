@@ -1,7 +1,7 @@
 {
   "name": "embyscope",
-  "version": "0.1.31",
-  "build": 32,
+  "version": "0.1.32",
+  "build": 33,
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.22.2 <23" },
