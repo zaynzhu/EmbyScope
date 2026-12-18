@@ -9,7 +9,7 @@
 
 ## ✅ 用 RemoteSearch/Apply API 按精确番号批量修复 Emby 错配元数据（2026-12-18）
 
-- **为何值得记**：网页手动逐条识别很慢；批量脚本一旦匹配错或打到错条目，会静默覆盖标题、简介与海报。本轮修复 50 条，跨多轮搜索、更新和全库校验，摸索出了可复用的安全流程与边界。
+- **为何值得记**：网页手动逐条识别很慢；批量脚本一旦匹配错或打到错条目，会静默覆盖标题、简介与海报。2026-12-18–19 批次修复 50 条，跨多轮搜索、更新和全库校验，摸索出了可复用的安全流程与边界。
 - **最终方案**：
 
 ```http
@@ -66,13 +66,13 @@ docker compose logs --tail 50 api
 - **为什么这样做**：MetaTube 的服务端 provider 搜索与 Emby 插件聚合的返回不完全等价；番号模糊匹配可能被低置信候选占满，而 provider id 是精确键。更新服务端能修复像 JavBus 搜索被旧版本打断这类适配问题。
 - **适用条件**：MetaTube 服务从 `v1.3.1-754f637` 更新到 `v1.4.1-d530c13`；Emby 插件 2025.1102.2200.0；服务端代理可用。更新后 FANZA 仍返回 `500 not-available-in-your-region`、MGS 仍 `403 Forbidden`，说明部分失败是地区/风控而非版本问题。
 - **验证证据**：更新后根路径返回版本 `v1.4.1-d530c13`；更新后 JavBus 搜索对 10 条返回唯一精确结果并修复通过；另外 3 条按 JAV321 provider id 搜索命中并修复；剩余 39 条直接测 JAV321 均返回 `404 Not Found`。全库重拉确认只有这 3 条发生预期元数据变化，无其他 Name/ProviderIds/Path 变化。
-- **交叉验证**：单 agent 多轮 HTTP 实测；更新动作由用户在 NAS 执行，本轮只做版本/搜索接口与条目结果验证；无多 agent 审查产物。
+- **交叉验证**：单 agent 多轮 HTTP 实测；更新动作由用户在 NAS 执行，2026-12-19 验证时只做版本/搜索接口与条目结果验证；无多 agent 审查产物。
 - **关键步骤**：备份 `./config` → pull/up → 查 `/` 版本 → 直接测 `/v1/movies/search`（不指定 provider 与指定 provider 各一次）→ 再看 Emby 识别是否带回了精确结果 → 若无，改用 provider 专属 id 搜索 → 按精确匹配流程 Apply + 校验 + 全库 diff。
 - **易错点**：更新前 `DUGA` 搜索为 `503 Service Unavailable`，更新后变为 `404 Not Found`，不要把这当成“已匹配”；`404` 只是没有该记录。`JAVFREE` 搜索短番号会报 `400 invalid keyword`，`Getchu` 报 `400 invalid id`，都不能直接套用普通番号搜索。
 
 ## ✅ 误改后的恢复：元数据回写 + 旧图片 tag 仍可访问（2026-12-18）
 
-- **为何值得记**：批量操作出错时需要可验证的回退路径；本轮一次 UI 误改（见下方 ⛔）靠备份与原图恢复。
+- **为何值得记**：批量操作出错时需要可验证的回退路径；2026-12-18 一次 UI 误改（见下方 ⛔）靠备份与原图恢复。
 - **最终方案**：
   - 元数据回写：向 `/emby/Items/<id>` POST JSON，字段包含 `Name`、`Overview`、`ProviderIds`、`ProductionYear`、`PremiereDate`、`Genres`、`People`。恢复后必须重新 GET 校验每个字段；该环境曾出现恢复 `People` 的 POST 返回 `400` 但实际已生效，不能只看状态码。
   - 原图恢复：Emby 替换图片后，旧图片端点 `GET /emby/Items/<id>/Images/<Type>?tag=<旧tag>` 在该环境仍返回原图（实测 Primary 67882 字节 / Thumb 154681 字节，`200 image/jpeg`，MD5 与原图一致）；恢复后 GET 条目核对 `ImageTags` 并下载校验 MD5。
